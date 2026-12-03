@@ -30,10 +30,18 @@ kept in a separate work log, not in this repository.
   GitHub and RubyGems, a plain-Ruby ROM loader client and serial monitor).
   They read the chip, images and baud rate from `build/flasher_args.json`
   and `build/project_description.json`. Fix the gem there, not here.
+- `rake format` / `rake lint`: the image's clang-format-20 (Ubuntu
+  24.04's package, installed by the Dockerfile) on our C (`main/`, `components/spinel/port/`, `packages/`, `test/`;
+  `.clang-format`) and RuboCop on the host on the Ruby (`.rubocop.yml`, Layout and
+  Lint only: Style rewrites can produce Ruby Spinel rejects). CI fails on
+  any difference, so run `rake format` before committing. Keep a block
+  laid out by hand between `/* clang-format off */` and `on` (the
+  one-line stubs in `sp_esp.c`).
 - `docker/Dockerfile`: `espressif/idf:v6.1` (QEMU included) plus Spinel
   built from the `spinel` build context (with the prism gem, which Spinel's
-  build runs Ruby generators with, and `make deps`). Sets
-  `SPINEL_DIR=/opt/spinel` and puts `spinel` on `PATH`.
+  build runs Ruby generators with, and `make deps`), and Spinel's host
+  runtime archive for the host tests. Sets `SPINEL_DIR=/opt/spinel` and
+  puts `spinel` on `PATH`.
 - `lib/main.rb`: the Ruby entry point by default. Other files in `lib/` are
   reached with `require_relative`, which Spinel resolves at compile time.
   `tasks/<name>.rb` beside the entry point are programs of their own,
@@ -69,6 +77,35 @@ kept in a separate work log, not in this repository.
   A feature with a slash resolves to `packages/<dir>/<name>/<name>.rb`
   (`require "net/mqtt"`: `packages/net/mqtt/mqtt.rb`); Spinel's own
   `net/http` is still found, as `-I` is searched file by file.
+- `test/host/<name>_test.rb`: host tests, plain programs that check
+  themselves with `support/assert.rb` (`test`, `assert`, `assert_equal`,
+  `assert_raises`, and `finish`, which exits 1 on a failure).
+  `tools/host_test.rb` (`rake test:host`, in the container) compiles each
+  with `spinel -I packages ... --link build-host-test/libespinel_stubs.a`
+  for the container's gcc and runs it. `spinel -I packages` takes only a
+  package's Ruby (its `.c` is compiled by `main/CMakeLists.txt`, never by
+  Spinel), so the C a test gets is `test/host/stubs/<pkg>_stub.c`: the
+  package's `espinel_*` functions with ESP-IDF's values, plus `stub_*`
+  functions a test binds with `ffi_func` to read back what was passed and
+  make the next call fail (`esp_err_stub.c` has `esp_err_to_name`). Stub
+  state lasts for the whole program. The image builds Spinel's host
+  runtime (`lib/libspinel_rt.a`) for these alone. The host's Integers are
+  64-bit, the ESP32's 32-bit; MQTT's clock is `Net::MQTT.now`, which a test
+  redefines.
+- `test/qemu/*.rb`: tests, each built as the entry point (`-DESPINEL_MAIN`,
+  as `PROJECT=` does) and run under QEMU by `rake test:qemu`
+  (`tools/qemu_test.rb`, run in the container), which diffs the output with
+  `test/qemu/<name>.rb.expected` (`REGEN=1` writes it; review every change
+  by hand). The test build lives in `build-test/` with its own `sdkconfig`
+  (`test/qemu/sdkconfig.defaults` added), whose
+  `CONFIG_ESPINEL_TEST_MARKERS` makes `packages/task/task.c` print
+  `=== espinel test begin ===` before the main program and
+  `=== espinel test end, status <n>` after it (a task's output comes
+  between them only while the main program runs); the output between them,
+  less ESP-IDF's log lines, is what is compared, and QEMU is stopped on the
+  second marker, a panic or a reboot. CI: the `qemu` job of
+  `.github/workflows/ci.yml`. `rake test` runs `test:host`, then
+  `test:qemu`; it refuses `TESTS`, which the two read differently.
 - `main/`: compiles every program, the entry point (`ESPINEL_MAIN`) and
   each `tasks/<name>.rb` beside it, to C at build time (`spinel -I packages
   ... -c --cc=<target gcc>`), and links each into a VM: one relocatable
@@ -225,8 +262,7 @@ The model for all of this is Spinel's own wasm32-wasi port
   `ESP_ERR_INVALID_STATE`, so QEMU checks only that the errors raise.
 - QEMU does not emulate the ESP32-S3's SPI2 or SPI3: the bus and device
   set up, and the first transfer never returns. The `spi` package's Ruby
-  side can be run on the host with a stub of its C functions
-  (`spinel -I packages ... --link stub.o`).
+  side is tested on the host instead (`test/host/spi_test.rb`).
 - LEDC (the `pwm` package) sets up without an error under QEMU, so the
   timer and channel bookkeeping can be checked there, but not the output.
 - ESP-IDF's `_exit` is `abort()`, a panic and a reboot. Each VM's

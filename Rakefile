@@ -1,8 +1,10 @@
 require "json"
 require "esp_flash"
 
-IMAGE = "espinel-idf:v6.1"
+IMAGE = ENV.fetch("ESPINEL_IMAGE", "espinel-idf:v6.1")
 SPINEL_CHECKOUT = ENV.fetch("SPINEL_CHECKOUT", "../spinel")
+# The matz/spinel commit the image is built and tested with (CI checks it out)
+SPINEL_VERSION = File.read(File.join(__dir__, ".spinel-version")).strip
 
 CCACHE = ENV.fetch("CCACHE", "1") == "0" ? "0" : "1"
 
@@ -48,6 +50,8 @@ task default: :build
 
 desc "Build the development image (ESP-IDF plus Spinel from #{SPINEL_CHECKOUT})"
 task :image do
+  head = `git -C #{SPINEL_CHECKOUT} rev-parse HEAD 2>/dev/null`.strip
+  warn "note: #{SPINEL_CHECKOUT} is at #{head.empty? ? "an unknown commit" : head}, not .spinel-version's #{SPINEL_VERSION}" if head != SPINEL_VERSION
   sh "docker", "build", "--build-context", "spinel=#{SPINEL_CHECKOUT}",
      "-f", "docker/Dockerfile", "-t", IMAGE, "."
 end
@@ -73,14 +77,55 @@ task :build do
   container "idf.py", "-DESPINEL_MAIN=#{ruby_main}", "build"
 end
 
-desc "Remove the build directory"
+desc "Build lib/main.rb and every example in turn (TARGET=<soc> as for rake build); what CI runs"
+task "build:all" do
+  projects = ["lib", *Dir["examples/*/main.rb"].sort.map { |f| File.dirname(f) }]
+  projects.each do |project|
+    # An example that reads a config.rb builds with its config.example.rb
+    example = File.join(project, "config.example.rb")
+    config = File.join(project, "config.rb")
+    stand_in = File.exist?(example) && !File.exist?(config)
+    cp example, config if stand_in
+    begin
+      puts "== #{project}"
+      ENV["PROJECT"] = File.join(__dir__, project)
+      Rake::Task[:build].reenable
+      Rake::Task[:build].invoke
+    ensure
+      rm_f config if stand_in
+    end
+  end
+end
+
+desc "Remove the build directories (build/, and build-test/ and build-host-test/ of the tests)"
 task :clean do
-  rm_rf "build"
+  rm_rf %w[build build-test build-host-test]
 end
 
 desc "Remove the build directory and the generated sdkconfig"
 task clobber: :clean do
   rm_f %w[sdkconfig sdkconfig.old]
+end
+
+# clang-format runs in the image (its version comes with the Dockerfile),
+# RuboCop on the host from the Gemfile. Spinel's runtime and generated C are
+# not ours to format.
+CLANG_FORMAT = "clang-format-20"
+
+def own_c_files
+  Dir["{main,components/spinel/port,packages,test}/**/*.{c,h}"].sort
+end
+
+desc "Format our C (clang-format) and Ruby (RuboCop's Layout and Lint corrections)"
+task :format do
+  container CLANG_FORMAT, "-i", *own_c_files
+  sh "bundle", "exec", "rubocop", "--autocorrect"
+end
+
+desc "Check the C and Ruby format without changing anything (what CI runs)"
+task :lint do
+  container CLANG_FORMAT, "--dry-run", "--Werror", *own_c_files
+  sh "bundle", "exec", "rubocop"
 end
 
 desc "Show ccache's statistics for the firmware builds"
@@ -100,6 +145,17 @@ task :qemu, [:seconds] => :build do |_, args|
     wait
     case $rc in 124|143) exit 0 ;; *) exit $rc ;; esac
   SH
+end
+
+namespace :test do
+  desc "Run test/qemu/*.rb under QEMU against their .expected snapshots (TESTS='test/qemu/a.rb ...' for some, REGEN=1 to write the snapshots, TEST_TIMEOUT=seconds per test, TEST_TARGET=<soc>)"
+  task :qemu do
+    args = []
+    args << "--regen" if ENV["REGEN"] == "1"
+    args.push("--timeout", ENV["TEST_TIMEOUT"]) if ENV["TEST_TIMEOUT"]
+    args.push("--target", ENV["TEST_TARGET"]) if ENV["TEST_TARGET"]
+    container "ruby", "tools/qemu_test.rb", *args, *ENV.fetch("TESTS", "").split
+  end
 end
 
 def build_json(name)
@@ -156,6 +212,13 @@ task :c do
   container "spinel", "-I", "packages", entry, "-S"
 end
 
+namespace :test do
+  desc "Compile test/host/*_test.rb for the host with stubbed C and run them (TESTS='spi i2c' to choose)"
+  task :host do
+    container "ruby", "tools/host_test.rb", *ENV["TESTS"].to_s.split(/[\s,]+/)
+  end
+end
+
 desc "Decode backtrace addresses: rake addr2line ADDRS='0x4200760a 0x4202c085'"
 task :addr2line do
   addrs = ENV.fetch("ADDRS") { abort "set ADDRS to the backtrace's addresses" }.split
@@ -173,4 +236,12 @@ desc "Run a command in the container: rake exec CMD='idf.py reconfigure'"
 task :exec do
   cmd = ENV.fetch("CMD") { abort "set CMD to the command to run" }
   container "bash", "-c", cmd
+end
+
+desc "Run the host tests, then the QEMU tests (rake test:host, rake test:qemu)"
+task :test do
+  # The two read TESTS differently (a name, a path), so it picks from one
+  ENV["TESTS"].to_s.empty? or abort "TESTS selects tests of one kind: use rake test:host or rake test:qemu"
+  Rake::Task["test:host"].invoke
+  Rake::Task["test:qemu"].invoke
 end

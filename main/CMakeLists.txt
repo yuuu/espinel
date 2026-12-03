@@ -8,7 +8,7 @@ set(RUBY_PACKAGES ${CMAKE_CURRENT_LIST_DIR}/../packages)
 set(SPINEL_PACKAGES $ENV{SPINEL_DIR}/packages)
 
 set(MAIN_REQUIRES spinel esp_driver_gpio esp_driver_uart
-                  esp_driver_i2c esp_driver_spi esp_driver_ledc
+                  esp_driver_i2c esp_driver_spi esp_driver_ledc esp_driver_pcnt
                   esp_netif esp_event esp_wifi esp_eth nvs_flash esp_timer
                   mbedtls)
 

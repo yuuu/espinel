@@ -103,7 +103,7 @@ void exit(int status) {
 
 /* how long a failed allocation is tried again, while the other VMs
    collect, before it fails */
-#define VM_ALLOC_RETRY_MS 1000
+#define VM_ALLOC_RETRY_MS      1000
 #define VM_ALLOC_RETRY_STEP_MS 10
 
 static void *alloc_again(void *ptr, size_t n) {

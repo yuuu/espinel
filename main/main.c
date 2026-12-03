@@ -9,7 +9,7 @@
    gets a stack of its own: the main task's 3.5 KB is too small for
    generated code. */
 #define MAIN_VM_STACK_SIZE (32 * 1024)
-#define MAIN_VM_PRIORITY 5
+#define MAIN_VM_PRIORITY   5
 
 /* /dev/urandom (components/spinel/port/sp_esp_random.c) */
 void sp_esp_random_init(void);
@@ -31,6 +31,5 @@ void app_main(void) {
   sp_esp_random_init();
   if (espinel_task_init() != 0) abort();
   /* the others start when a program asks (Task.new) */
-  if (espinel_task_start(0, -1, MAIN_VM_PRIORITY, MAIN_VM_STACK_SIZE) != 0)
-    printf("could not start the main VM\n");
+  if (espinel_task_start(0, -1, MAIN_VM_PRIORITY, MAIN_VM_STACK_SIZE) != 0) printf("could not start the main VM\n");
 }

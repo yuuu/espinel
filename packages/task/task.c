@@ -15,6 +15,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "sdkconfig.h"
 #include "esp_heap_caps.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
@@ -120,6 +121,12 @@ void espinel_task_pressure(void) {
   }
 }
 
+/* the lines `rake test:qemu` looks for (tools/qemu_test.rb) around the main
+   program, with CONFIG_ESPINEL_TEST_MARKERS. Each starts a line of its own:
+   the newline before the end marker is not the program's. */
+#define ESPINEL_TEST_BEGIN "=== espinel test begin ==="
+#define ESPINEL_TEST_END   "=== espinel test end, status"
+
 static void vm_task(void *arg) {
   int id = (int)(intptr_t)arg;
   const espinel_vm_def *def = &espinel_vm_defs[id];
@@ -127,7 +134,16 @@ static void vm_task(void *arg) {
   /* set here, before any Ruby runs: on two cores the task can be running
      before xTaskCreatePinnedToCore has returned to its creator */
   s->task = xTaskGetCurrentTaskHandle();
+#if CONFIG_ESPINEL_TEST_MARKERS
+  if (id == 0) {
+    printf("\n" ESPINEL_TEST_BEGIN "\n");
+    fflush(stdout);
+  }
+#endif
   int rc = def->run(&s->vm, def->name, s->stack_size);
+#if CONFIG_ESPINEL_TEST_MARKERS
+  if (id == 0) printf("\n" ESPINEL_TEST_END " %d\n", rc);
+#endif
   /* what the packages kept for the program */
   while (s->locals) {
     vm_local *next = s->locals->next;
@@ -136,16 +152,15 @@ static void vm_task(void *arg) {
     s->locals = next;
   }
   /* the main VM's line as it always was; the others' carry their name */
-  printf("%s%s%sspinel_main returned %d (stack left %u bytes, free heap %u bytes)\n",
-         id ? "[" : "", id ? def->name : "", id ? "] " : "",
-         rc, (unsigned)uxTaskGetStackHighWaterMark(NULL),
+  printf("%s%s%sspinel_main returned %d (stack left %u bytes, free heap %u bytes)\n", id ? "[" : "",
+         id ? def->name : "", id ? "] " : "", rc, (unsigned)uxTaskGetStackHighWaterMark(NULL),
          (unsigned)heap_caps_get_free_size(MALLOC_CAP_DEFAULT));
   fflush(stdout);
   taskENTER_CRITICAL(&slots_lock);
   s->status = rc;
   s->state = ESPINEL_TASK_FINISHED;
   s->task = NULL;
-  s->vm = (espinel_vm){0};
+  s->vm = (espinel_vm){ 0 };
   running--;
   taskEXIT_CRITICAL(&slots_lock);
   xSemaphoreGive(s->done);
@@ -167,9 +182,8 @@ int espinel_task_start(int id, int core, int priority, int stack_size) {
   taskEXIT_CRITICAL(&slots_lock);
   if (was != ESPINEL_TASK_IDLE) return -2;
   s->stack_size = (unsigned)stack_size;
-  BaseType_t ok = xTaskCreatePinnedToCore(vm_task, espinel_vm_defs[id].name, (uint32_t)stack_size,
-                                          (void *)(intptr_t)id, (UBaseType_t)priority, NULL,
-                                          core < 0 ? tskNO_AFFINITY : (BaseType_t)core);
+  BaseType_t ok = xTaskCreatePinnedToCore(vm_task, espinel_vm_defs[id].name, (uint32_t)stack_size, (void *)(intptr_t)id,
+                                          (UBaseType_t)priority, NULL, core < 0 ? tskNO_AFFINITY : (BaseType_t)core);
   if (ok != pdPASS) {
     taskENTER_CRITICAL(&slots_lock);
     s->state = ESPINEL_TASK_IDLE;
@@ -204,7 +218,7 @@ typedef struct {
   char data[];
 } espinel_msg;
 
-#define QUEUE_MAX 8
+#define QUEUE_MAX      8
 #define QUEUE_NAME_MAX 24
 
 static struct {
@@ -213,9 +227,7 @@ static struct {
 } queues[QUEUE_MAX];
 static portMUX_TYPE queues_lock = portMUX_INITIALIZER_UNLOCKED;
 
-static TickType_t ticks_of(int timeout_ms) {
-  return timeout_ms < 0 ? portMAX_DELAY : pdMS_TO_TICKS(timeout_ms);
-}
+static TickType_t ticks_of(int timeout_ms) { return timeout_ms < 0 ? portMAX_DELAY : pdMS_TO_TICKS(timeout_ms); }
 
 /* The queue called name, made with room for capacity messages if there is
    none yet. Answers its id, or -1 when the name is too long, -2 when
@@ -287,8 +299,7 @@ const char *espinel_queue_receive(int id, int timeout_ms) {
   }
   free_last_msg(last);
   espinel_msg *m;
-  if (id >= 0 && id < QUEUE_MAX && queues[id].q &&
-      xQueueReceive(queues[id].q, &m, ticks_of(timeout_ms)) == pdTRUE)
+  if (id >= 0 && id < QUEUE_MAX && queues[id].q && xQueueReceive(queues[id].q, &m, ticks_of(timeout_ms)) == pdTRUE)
     *last = m;
   espinel_ffi_bin_len(*last ? (int)(*last)->len : 0);
   return *last ? (*last)->data : "";
