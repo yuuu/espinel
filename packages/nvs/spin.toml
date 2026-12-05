@@ -1,0 +1,4 @@
+[package]
+name = "nvs"
+version = "0.1.0"
+sources = ["nvs.c"]
