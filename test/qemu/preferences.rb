@@ -1,16 +1,16 @@
-# NVS: a value written is read back, a missing one is nil, a deleted one is
+# Preferences: a value written is read back, a missing one is nil, a deleted one is
 # gone, and names past 15 characters are refused. The flash image is the
 # build's, so the key is deleted first in case a run left it.
-require "nvs"
+require "preferences"
 
-store = NVS.new("espinel_test")
+store = Preferences.new("espinel_test")
 store.delete("greeting")
 p store["greeting"]
 store["greeting"] = "hello, flash"
 p store["greeting"]
 store["greeting"] = "overwritten"
 p store["greeting"]
-p NVS.new("espinel_test")["greeting"]
+p Preferences.new("espinel_test")["greeting"]
 store.delete("greeting")
 p store["greeting"]
 store.delete("greeting")
@@ -21,7 +21,7 @@ rescue ArgumentError => e
   puts "ArgumentError: #{e.message}"
 end
 begin
-  NVS.new("a_namespace_too_long")
+  Preferences.new("a_namespace_too_long")
 rescue ArgumentError => e
   puts "ArgumentError: #{e.message}"
 end

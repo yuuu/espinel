@@ -1,8 +1,0 @@
-nil
-"hello, flash"
-"overwritten"
-"overwritten"
-nil
-deleting twice is fine
-ArgumentError: NVS key too long (15 at most): a_key_much_too_long
-ArgumentError: NVS namespace too long (15 at most): a_namespace_too_long
