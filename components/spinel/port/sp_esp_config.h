@@ -20,6 +20,14 @@
 #define SP_DYN_SYMS_MAX      256    /* symbols interned at run time (8192) */
 #define SP_MAX_WORKERS       1      /* scheduler run queues: 64 B (256: 16 KB) */
 
+/* begin/rescue/ensure frames and catch entries held at once: about 200
+   bytes of .bss a level (a jmp_buf and a few words in each stack). At
+   Spinel's 1024 they take about 200 KB, and a program with Wi-Fi and TLS
+   overflowed DRAM; 64 was Spinel's own bound before. Deeper nesting raises
+   SystemStackError. */
+#define SP_EXC_STACK_MAX   64     /* rescue frames (1024); both stacks about 13 KB */
+#define SP_CATCH_STACK_MAX 64     /* catch entries (1024) */
+
 /* The GC's mark stack starts at 64 K entries (256 KB), more than the
    largest free block, so its malloc failed at every collection and marking
    fell back to recursion on the task stack, which a long linked list
