@@ -15,6 +15,10 @@
 #define si_addr si_value.sival_ptr
 #endif
 #include <sys/types.h>
+/* picolibc names the signal count _NSIG only; the runtime reads NSIG */
+#if !defined(NSIG) && defined(_NSIG)
+#define NSIG _NSIG
+#endif
 #ifndef SA_SIGINFO
 #define SA_SIGINFO 0x00000002
 #endif
