@@ -18,7 +18,9 @@ end
 puts Greeter.new("ESP32-S3").greet(3)
 
 words = %w[ruby spinel esp32 ruby xiao spinel ruby]
-tally = words.tally.sort_by { |word, n| [-n, word] }
+# (.to_a: since 7490b2fee, Spinel generates C that does not compile for
+# a sort_by with an Array key straight on tally's Hash)
+tally = words.tally.to_a.sort_by { |word, n| [-n, word] }
 tally.each { |word, n| puts "#{word.ljust(8)} #{"*" * n}" }
 
 primes = (2..50).select { |n| (2..Math.sqrt(n)).none? { |d| (n % d).zero? } }
