@@ -3,11 +3,11 @@
 #include "sdkconfig.h"
 #include "driver/uart.h"
 #include "driver/uart_vfs.h"
-#include "espinel_task.h"
+#include "espinel_vm.h"
 
-/* The main program, VM 0 (packages/task keeps the table of VMs). Its task
-   gets a stack of its own: the main task's 3.5 KB is too small for
-   generated code. */
+/* The main program, VM 0 (the spinel component keeps the table of VMs,
+   vms.c). Its task gets a stack of its own: the main task's 3.5 KB is too
+   small for generated code. */
 #define MAIN_VM_STACK_SIZE (32 * 1024)
 #define MAIN_VM_PRIORITY   5
 

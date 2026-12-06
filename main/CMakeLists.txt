@@ -5,7 +5,6 @@ set(ESPINEL_MAIN "lib/main.rb" CACHE STRING "The Ruby program's entry point, abs
 get_filename_component(RUBY_MAIN ${ESPINEL_MAIN} ABSOLUTE BASE_DIR ${CMAKE_CURRENT_LIST_DIR}/..)
 get_filename_component(RUBY_LIB ${RUBY_MAIN} DIRECTORY)
 set(RUBY_PACKAGES ${CMAKE_CURRENT_LIST_DIR}/../packages)
-set(SPINEL_PACKAGES $ENV{SPINEL_DIR}/packages)
 
 set(MAIN_REQUIRES spinel esp_driver_gpio esp_driver_uart
                   esp_driver_i2c esp_driver_spi esp_driver_ledc esp_driver_pcnt
@@ -31,7 +30,7 @@ foreach(src ${TASK_PROGRAMS})
   set(VM_${name}_SRC ${src})
 endforeach()
 
-# The table of VMs that packages/task starts them from
+# The table of VMs that the spinel component starts them from (vms.c)
 set(vm_decls "")
 set(vm_rows "")
 set(VM_OBJS)
@@ -42,30 +41,17 @@ foreach(vm ${VM_NAMES})
 endforeach()
 list(LENGTH VM_NAMES vm_count)
 set(VM_TABLE_C ${CMAKE_CURRENT_BINARY_DIR}/vm_table.c)
-file(CONFIGURE OUTPUT ${VM_TABLE_C} CONTENT "#include \"espinel_task.h\"
+file(CONFIGURE OUTPUT ${VM_TABLE_C} CONTENT "#include \"espinel_vm.h\"
 ${vm_decls}const espinel_vm_def espinel_vm_defs[] = {
 ${vm_rows}};
 const int espinel_vm_def_count = ${vm_count};
 ")
 set_source_files_properties(${VM_OBJS} PROPERTIES EXTERNAL_OBJECT TRUE GENERATED TRUE)
 
-# packages/*/*.c is linked once and shared by every VM (espinel_task.h)
+# packages/*/*.c is linked once and shared by every VM (espinel_vm.h)
 file(GLOB PACKAGE_C_SRCS ${RUBY_PACKAGES}/*/*.c ${RUBY_PACKAGES}/*/*/*.c)
 idf_component_register(SRCS main.c ${VM_TABLE_C} ${VM_OBJS} ${PACKAGE_C_SRCS}
-                       PRIV_INCLUDE_DIRS ${RUBY_PACKAGES}/task
                        PRIV_REQUIRES ${MAIN_REQUIRES})
-
-# What each VM takes its own copy of besides the runtime: C that calls the
-# runtime (the stack check, Spinel's bundled packages)
-set(SPINEL_PACKAGE_C_SRCS
-  ${SPINEL_PACKAGES}/json/sp_json.c
-  ${SPINEL_PACKAGES}/stringio/sp_stringio.c
-  ${SPINEL_PACKAGES}/strscan/sp_strscan.c
-  ${SPINEL_PACKAGES}/base64/sp_base64.c)
-add_library(espinel_vm_support STATIC stack_check.c ${SPINEL_PACKAGE_C_SRCS})
-target_link_libraries(espinel_vm_support PRIVATE idf::spinel idf::freertos)
-target_include_directories(espinel_vm_support PRIVATE ${SPINEL_PACKAGES}/json ${SPINEL_PACKAGES}/stringio)
-set_source_files_properties(${SPINEL_PACKAGE_C_SRCS} PROPERTIES COMPILE_OPTIONS "-O2;-w")
 
 # Generated C: Spinel's warning policy, its main renamed (vm_entry.c calls
 # it), and the stack check's hooks
@@ -85,10 +71,10 @@ foreach(sec .text .literal .rodata .data .bss .sdata .sbss .srodata .tbss .tdata
   list(APPEND VM_UNIQUE "-Wl,--unique=${sec}.*")
 endforeach()
 
-# vm_<name>.o: the program's C, vm_entry.c, vm_exit.c, vm_alloc.c and the
-# runtime members they use,
-# with every symbol made local but espinel_vm_<name>_run, so no two VMs
-# share Spinel's globals
+# vm_<name>.o: the program's C, the VM's own side (the spinel component's
+# vm/: espinel_vm_entry, whole, and the espinel_vm_support members it
+# needs) and the runtime members they use, with every symbol made local
+# but espinel_vm_<name>_run, so no two VMs share Spinel's globals
 function(espinel_add_vm vm src)
   set(c ${CMAKE_CURRENT_BINARY_DIR}/vm_${vm}.c)
   set(r ${CMAKE_CURRENT_BINARY_DIR}/vm_${vm}_r.o)
@@ -100,9 +86,8 @@ function(espinel_add_vm vm src)
     VERBATIM)
   set_source_files_properties(${c} PROPERTIES COMPILE_OPTIONS "${RUBY_C_OPTIONS}")
 
-  add_library(espinel_vm_${vm} OBJECT ${c} vm_entry.c vm_exit.c vm_alloc.c)
-  target_link_libraries(espinel_vm_${vm} PRIVATE idf::spinel idf::freertos idf::esp_hw_support)
-  target_include_directories(espinel_vm_${vm} PRIVATE ${RUBY_PACKAGES}/task)
+  add_library(espinel_vm_${vm} OBJECT ${c})
+  target_link_libraries(espinel_vm_${vm} PRIVATE espinel_vm_entry)
   target_compile_definitions(espinel_vm_${vm} PRIVATE ESPINEL_VM_RUN=espinel_vm_${vm}_run)
 
   set(libs $<TARGET_FILE:espinel_vm_support> $<TARGET_FILE:espinel_rt>)

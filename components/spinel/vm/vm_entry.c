@@ -7,7 +7,7 @@
    each, two programs run on two FreeRTOS tasks at once, on two cores,
    without sharing a byte of it: each has its own heap of objects and its
    own collector. The packages' C, linked once, reaches this VM's copies
-   through the espinel_vm this fills in (packages/task/espinel_task.h).
+   through the espinel_vm this fills in (espinel_vm.h).
 
    Beside this file, in the same object, what the C library keeps for the
    whole process is taken over for this VM: exit and atexit (vm_exit.c),
@@ -24,7 +24,7 @@
 #include <stdio.h>
 #include "sdkconfig.h"
 #include "esp_random.h"
-#include "espinel_task.h"
+#include "espinel_vm.h"
 #include "vm.h"
 
 #ifndef ESPINEL_VM_RUN

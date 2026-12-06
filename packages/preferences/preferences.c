@@ -5,7 +5,7 @@
 #include <string.h>
 #include "nvs.h"
 #include "nvs_flash.h"
-#include "espinel_task.h"
+#include "espinel_vm.h"
 
 #define VALUE_MAX 1024 /* the longest value get_str answers, with its NUL */
 

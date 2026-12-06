@@ -72,10 +72,9 @@ kept in a separate work log, not in this repository.
   finalizers in every method and loop of the program and links its
   generic callables, about 95 KB of flash (MQTT over TLS no longer fit
   1.5 MB). Bytes go back the same way, written to a buffer Ruby passes
-  and read with
-  `get_string` (BINARY), so `mbedtls` and `ssl_socket` need nothing of
-  `task`. Otherwise it reaches the calling program's VM through
-  `packages/task/espinel_task.h`: `espinel_ffi_bin_len(n)` for a
+  and read with `get_string` (BINARY), so `mbedtls` and `ssl_socket` need
+  nothing of the VMs. Otherwise it reaches the calling program's VM
+  through the spinel component's `espinel_vm.h`: `espinel_ffi_bin_len(n)` for a
   `:binstr` return's length, `espinel_vm_current()` for the VM's GC
   figures and stack, and `espinel_vm_local(key, size, fini)` for what it
   keeps for one program between calls, freed when the program ends.
@@ -107,7 +106,7 @@ kept in a separate work log, not in this repository.
   `test/qemu/<name>.rb.expected` (`REGEN=1` writes it; review every change
   by hand). The test build lives in `build-test/` with its own `sdkconfig`
   (`test/qemu/sdkconfig.defaults` added), whose
-  `CONFIG_ESPINEL_TEST_MARKERS` makes `packages/task/task.c` print
+  `CONFIG_ESPINEL_TEST_MARKERS` makes `components/spinel/vms.c` print
   `=== espinel test begin ===` before the main program and
   `=== espinel test end, status <n>` after it (a task's output comes
   between them only while the main program runs); the output between them,
@@ -115,41 +114,50 @@ kept in a separate work log, not in this repository.
   second marker, a panic or a reboot. CI: the `qemu` job of
   `.github/workflows/ci.yml`. `rake test` runs `test:host`, then
   `test:qemu`; it refuses `TESTS`, which the two read differently.
-- `main/`: compiles every program, the entry point (`ESPINEL_MAIN`) and
-  each `tasks/<name>.rb` beside it, to C at build time (`spinel -I packages
-  ... -c --cc=<target gcc>`), and links each into a VM: one relocatable
-  object (`gcc -r`) of its generated C, `vm_entry.c`, `vm_exit.c`,
-  `vm_alloc.c` and the members of
-  `espinel_rt` and `espinel_vm_support` (`stack_check.c` and Spinel's own
-  packages' C, which call the runtime) it needs, with every symbol made
-  local but `espinel_vm_<name>_run` (`objcopy --keep-global-symbol`). So
-  each VM has its own copy of Spinel's globals and runs on its own FreeRTOS
-  task at once with the others. The generated `main` is renamed with
-  `-Dmain=spinel_main`. The table of VMs (`vm_table.c`, generated) is
-  kept by `packages/task/task.c`, which every firmware links whether a
-  program requires `task` or not: `main.c` only sets the console up and
-  starts "main" through it with a 32 KB stack (the main task's 3.5 KB is
-  too small); the others start from Ruby (`Task.new`).
-  - Each VM's own files take over what the C library keeps for the whole
-    process: `vm_exit.c` `atexit`, `exit` and `_exit` (a VM's exit runs its
-    own handlers and returns from its run function), `vm_alloc.c`
-    `malloc`/`calloc`/`realloc`, which on failure ask every VM to collect
-    at its next allocation (`espinel_task_pressure` lowers their
-    `sp_gc_threshold`) and try again for a second. `vm_entry.c` is the
-    run function: it fills in the VM's `espinel_vm`, seeds `Kernel#rand`,
-    sets the GC's budget and the stack check up, runs the program, and
-    after it drops the roots and collects until a full cycle has run,
-    freeing the program's objects. `vm.h` is what the three share.
-  - Code linked once for the whole firmware (`task.c`, `port/sp_esp.c`,
-    the packages' C) must keep no state of one Ruby program's in a static:
+- `main/`: the application. It compiles every program, the entry point
+  (`ESPINEL_MAIN`) and each `tasks/<name>.rb` beside it, to C at build
+  time (`spinel -I packages ... -c --cc=<target gcc>`), and links each
+  into a VM (`espinel_add_vm`): one relocatable object (`gcc -r`) of its
+  generated C, the spinel component's `vm/` (`espinel_vm_entry`, whole,
+  and the members of `espinel_vm_support` it needs) and the members of
+  `espinel_rt` it needs, with every symbol made local but
+  `espinel_vm_<name>_run` (`objcopy --keep-global-symbol`). So each VM has
+  its own copy of Spinel's globals and runs on its own FreeRTOS task at
+  once with the others. The generated `main` is renamed with
+  `-Dmain=spinel_main`. It also generates the table of VMs
+  (`vm_table.c`). `main.c` only sets the console up and starts "main"
+  through the spinel component with a 32 KB stack (the main task's 3.5 KB
+  is too small); the others start from Ruby (`Task.new`).
+- `components/spinel/`: Spinel on ESP-IDF, the runtime and the VMs. Its C
+  is linked one of two ways:
+  - Once for the whole firmware, the component itself: `port/`, and
+    `vms.c`, the table of VMs and the FreeRTOS tasks they run on
+    (`include/espinel_vm.h`: the packages' C reaches the calling
+    program's VM through it, and `task.rb` starts and waits for VMs with
+    it). Such code must keep no state of one Ruby program's in a static:
     two VMs call it at once. The packages keep it in memory the Ruby
     object owns, or with `espinel_vm_local`; `nanosleep` keeps its timer
     and semaphore in `__thread`.
-- `components/spinel/`: Spinel's runtime (`RT_MEMBERS` and `RE_SRC` of
-  Spinel's Makefile, which the list in `CMakeLists.txt` must mirror),
-  compiled from `$SPINEL_DIR/lib` as it is into the archive `espinel_rt`,
-  which the firmware does not link: each VM takes its copy (`main/`). The
-  component itself is the port, linked once.
+  - Into each VM's object (never in the component's `SRCS`, where they
+    would take `malloc` and `exit` over for the whole firmware): Spinel's
+    runtime (`RT_MEMBERS` and `RE_SRC` of Spinel's Makefile, which the
+    list in `CMakeLists.txt` must mirror), compiled from `$SPINEL_DIR/lib`
+    as it is into the archive `espinel_rt`, with `port/sp_esp_gc.c`; and
+    `vm/`. `vm/vm_exit.c` takes `atexit`, `exit` and `_exit` over for the
+    VM (a VM's exit runs its own handlers and returns from its run
+    function), `vm/vm_alloc.c` `malloc`/`calloc`/`realloc`, which on
+    failure ask every VM to collect at its next allocation
+    (`espinel_task_pressure` lowers their `sp_gc_threshold`) and try again
+    for a second. `vm/vm_entry.c` is the run function: it fills in the
+    VM's `espinel_vm`, seeds `Kernel#rand`, sets the GC's budget and the
+    stack check up, runs the program, and after it drops the roots and
+    collects until a full cycle has run, freeing the program's objects.
+    `vm/vm.h` is what they share. These three are `espinel_vm_entry`, an
+    INTERFACE library whose sources each VM compiles with its own
+    `ESPINEL_VM_RUN`; `espinel_vm_support` is `vm/stack_check.c` and
+    Spinel's own packages' C, which call the runtime.
+  - `Kconfig`: `CONFIG_ESPINEL_STACK_CHECK` and
+    `CONFIG_ESPINEL_TEST_MARKERS`.
   - `port/*.h`, `port/sys/*.h`: headers found before the toolchain's. They
     either stand in for a missing header (`sys/mman.h`, `poll.h`,
     `ucontext.h`) or `#include_next` the real one and add what the C
@@ -183,7 +191,7 @@ The model for all of this is Spinel's own wasm32-wasi port
 - Spinel catches a C stack overflow with SIGSEGV on a guard page; there is
   neither here. With `CONFIG_ESPINEL_STACK_CHECK` (on by default) the
   generated C is built with `-finstrument-functions`, and
-  `main/stack_check.c` raises `SystemStackError` 6 KB short of the Ruby
+  `components/spinel/vm/stack_check.c` raises `SystemStackError` 6 KB short of the Ruby
   task's stack end. Without it a deep recursion silently overwrites the
   heap. The check makes method calls slower.
 - The C library is picolibc, ESP-IDF's default since v6.0
@@ -263,7 +271,7 @@ The model for all of this is Spinel's own wasm32-wasi port
   `docker run -p 1883:1883 eclipse-mosquitto`, say) is reached at the
   Docker bridge's gateway, 172.17.0.1 by default.
 - `packages/memory/` reads the calling VM's stack size, its
-  `SystemStackError` limit (`stack_check.c`) and Spinel's `sp_gc_bytes`,
+  `SystemStackError` limit (`vm/stack_check.c`) and Spinel's `sp_gc_bytes`,
   `sp_gc_threshold` and `sp_gc_stat_*` through `espinel_vm_current()`.
   At the top level the program already uses about 5 KB of stack, and
   `p`/`inspect` briefly take 4 KB more (`sp_sprintf`).

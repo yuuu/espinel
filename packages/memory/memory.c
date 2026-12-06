@@ -1,13 +1,13 @@
 /* The heap, the Ruby task's stack and Spinel's GC as numbers, for
    memory.rb. Every function answers one figure in bytes (or a count), so
    the Ruby side binds them with plain ffi_func. The stack and the GC are
-   the calling program's VM's (packages/task). */
+   the calling program's VM's (espinel_vm.h). */
 #include <stddef.h>
 #include <stdint.h>
 #include "esp_heap_caps.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
-#include "espinel_task.h"
+#include "espinel_vm.h"
 
 static const espinel_vm none;
 

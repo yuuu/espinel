@@ -19,7 +19,7 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/event_groups.h"
-#include "espinel_task.h"
+#include "espinel_vm.h"
 #if SOC_WIFI_SUPPORTED
 #include "esp_wifi.h"
 #include "nvs_flash.h"

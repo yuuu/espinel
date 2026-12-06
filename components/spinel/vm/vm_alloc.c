@@ -5,7 +5,8 @@
    room: Spinel then collects this VM's objects once (for an object; any
    other allocation, it does not) and ends the program (sp_oom_die). Here a
    failure asks every VM, this one too, to collect at its next allocation
-   (packages/task), and tries again for a while before it fails.
+   (espinel_task_pressure, vms.c), and tries again for a while before it
+   fails.
 
    The runtime's references to these names bind to the definitions here,
    in the same object (main/CMakeLists.txt). */
@@ -13,7 +14,7 @@
 #include <string.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
-#include "espinel_task.h"
+#include "espinel_vm.h"
 
 /* what the C library's malloc and realloc are (ESP-IDF's heap) */
 void *heap_caps_malloc_default(size_t size);

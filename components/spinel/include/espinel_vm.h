@@ -1,6 +1,7 @@
-/* The task package's C (task.c), which every firmware carries: main/main.c
-   starts the main program through it, every VM's main/vm_entry.c reports
-   to it, and the packages' C reaches the calling program's VM through it.
+/* The Ruby VMs (vms.c, linked once): main/main.c starts the main program
+   through it, every VM's vm/vm_entry.c reports to it, task.rb starts and
+   waits for the others, and the packages' C reaches the calling program's
+   VM through it.
 
    A VM is one Ruby program built with its own copy of Spinel's runtime:
    "main", the entry point, is VM 0, then one for each tasks/<name>.rb
@@ -13,19 +14,19 @@
    What it keeps for one program between two calls and cannot hand to the
    Ruby object that owns it (network's address text, preferences' last
    value) it keeps in espinel_vm_local(). */
-#ifndef ESPINEL_TASK_H
-#define ESPINEL_TASK_H
+#ifndef ESPINEL_VM_H
+#define ESPINEL_VM_H
 #include <stddef.h>
 #include <stdint.h>
 
 /* What a VM shows the shared C of its runtime's state: its own copies of
-   Spinel's globals, filled in by its vm_entry.c as it starts. */
+   Spinel's globals, filled in by its vm/vm_entry.c as it starts. */
 typedef struct {
   int *ffi_bin_len;                    /* sp_ffi_bin_len: a :binstr return's length */
   size_t *gc_bytes, *gc_threshold;     /* sp_gc_bytes, sp_gc_threshold */
   unsigned long long *gc_collections;  /* sp_gc_stat_collections */
   unsigned long long *gc_fulls;        /* sp_gc_stat_fulls */
-  uintptr_t (*stack_limit)(void);      /* where SystemStackError comes (stack_check.c) */
+  uintptr_t (*stack_limit)(void);      /* where SystemStackError comes (vm/stack_check.c) */
   unsigned stack_size;                 /* its task's stack, in bytes */
 } espinel_vm;
 
@@ -48,8 +49,26 @@ int espinel_task_init(void);
    -1 no such VM, -2 started before, -3 no such core, -4 out of memory. */
 int espinel_task_start(int id, int core, int priority, int stack_size);
 
+/* Waits for VM id to finish, timeout_ms at most (-1: forever). Answers 1
+   when it has finished, 0 when the time ran out, -1 when it never
+   started, -2 when it is the calling VM itself. */
+int espinel_task_wait(int id, int timeout_ms);
+
 /* how many VMs are running (the GC shares the heap out among them) */
 unsigned espinel_task_running(void);
+
+/* how many VMs the firmware carries; VM id's name ("main", or the task's
+   file name; "" for no such VM); the VM called name (-1 for none); the
+   VM running on the calling task (-1 for none) */
+int espinel_task_count(void);
+const char *espinel_task_name(int id);
+int espinel_task_find(const char *name);
+int espinel_task_self(void);
+
+/* VM id's state (ESPINEL_TASK_IDLE, _RUNNING or _FINISHED; -1 for no such
+   VM), and the exit status of a finished one */
+int espinel_task_state(int id);
+int espinel_task_status(int id);
 
 /* Every VM collects at its next allocation: the heap is short (a VM's
    malloc failed), or the VMs running have changed and each should share

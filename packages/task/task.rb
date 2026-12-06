@@ -16,8 +16,9 @@
 #   q.push("21.5")                    # in one
 #   q.pop                             # => "21.5", in the other
 #
-# The C half is task.c, linked once, which keeps the table of VMs (main.c
-# starts the main program through it) and the queues.
+# The table of VMs it starts and waits for is the spinel component's
+# (components/spinel/vms.c, which main.c starts the main program through);
+# the C half here, task.c, keeps the queues.
 module ESPTask
   ffi_func :espinel_task_find, [:str], :int
   ffi_func :espinel_task_start, [:int, :int, :int, :int], :int
@@ -37,7 +38,7 @@ module ESPTask
 end
 
 class Task
-  # the VM states (espinel_task.h)
+  # the VM states (components/spinel/include/espinel_vm.h)
   IDLE = 0
   RUNNING = 1
   FINISHED = 2

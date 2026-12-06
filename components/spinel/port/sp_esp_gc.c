@@ -18,12 +18,11 @@
    constructors have installed the retune hook it wraps. */
 #include <stddef.h>
 #include "esp_heap_caps.h"
+#include "espinel_vm.h"
 
 extern size_t sp_gc_threshold, sp_gc_threshold_init, sp_gc_bytes;
 extern void (*sp_gc_obj_retune_hook)(size_t before);
 void sp_gc_retune_object(size_t before);
-/* how many Ruby VMs are running (packages/task/task.c) */
-unsigned espinel_task_running(void);
 
 #define SP_ESP_GC_FLOOR   (32 * 1024)  /* collect after this much at least */
 #define SP_ESP_GC_RESERVE (32 * 1024)  /* never budgeted: payloads, drivers */
