@@ -10,27 +10,39 @@
 #   ssl.close
 #
 # With VERIFY_PEER (the default) and no CA given, the server is checked
-# against ESP-IDF's certificate bundle. Close a socket when done: its
-# session holds about 20 KB, which the GC does not free.
+# against ESP-IDF's certificate bundle.
+#
+# The session lives in an IO::Buffer the socket owns. Close a socket when
+# done: the session's records take about 20 KB, which otherwise stay until
+# the GC finds the socket unreachable and its finalizer frees them.
 require "socket"
 
 module ESPSSL
-  ffi_func :espinel_ssl_message, [], :str
+  ffi_func :espinel_ssl_session_size, [], :int
+  ffi_func :espinel_ssl_message, [:ptr], :str
   ffi_func :espinel_ssl_timed_out, [:int], :int
-  ffi_func :espinel_ssl_connect, [:int, :str, :int, :str, :size_t, :str, :size_t, :str, :size_t, :int], :int
-  ffi_func :espinel_ssl_write, [:int, :str, :size_t, :int], :int
-  ffi_func :espinel_ssl_read, [:int, :size_t, :int], :int
-  ffi_func :espinel_ssl_out, [], :binstr
-  ffi_func :espinel_ssl_pending, [:int], :int
-  ffi_func :espinel_ssl_verify_result, [:int], :int
-  ffi_func :espinel_ssl_version, [:int], :str
-  ffi_func :espinel_ssl_cipher, [:int], :str
-  ffi_func :espinel_ssl_close, [:int], :int
+  ffi_func :espinel_ssl_connect, [:ptr, :int, :str, :int, :str, :size_t, :str, :size_t, :str, :size_t, :int], :int
+  ffi_func :espinel_ssl_write, [:ptr, :str, :size_t, :int], :int
+  ffi_func :espinel_ssl_read, [:ptr, :ptr, :size_t, :int], :int
+  ffi_func :espinel_ssl_pending, [:ptr], :int
+  ffi_func :espinel_ssl_verify_result, [:ptr], :int
+  ffi_func :espinel_ssl_version, [:ptr], :str
+  ffi_func :espinel_ssl_cipher, [:ptr], :str
+  ffi_func :espinel_ssl_close, [:ptr], :int
+  ffi_func :espinel_ssl_free, [:ptr], :int
 
-  def self.check(rc)
+  # rc when it is not an error; raises with session's message otherwise
+  def self.check(session, rc)
     return rc if rc >= 0
-    raise IO::TimeoutError, ESPSSL.espinel_ssl_message if ESPSSL.espinel_ssl_timed_out(rc) != 0
-    raise SocketError, ESPSSL.espinel_ssl_message
+    raise IO::TimeoutError, ESPSSL.espinel_ssl_message(session) if ESPSSL.espinel_ssl_timed_out(rc) != 0
+    raise SocketError, ESPSSL.espinel_ssl_message(session)
+  end
+
+  # The finalizer of a socket whose session is session: frees what Mbed TLS
+  # holds for it. It holds the session alone, never the socket, which would
+  # then never be unreachable.
+  def self.finalizer(session)
+    proc { |_id| ESPSSL.espinel_ssl_free(session) }
   end
 end
 
@@ -99,9 +111,12 @@ class SSLSocket
     @hostname = nil
     @sync_close = true
     @timeout = nil
-    @handle = -1
+    @session = IO::Buffer.new(ESPSSL.espinel_ssl_session_size)
+    @connected = false
+    @inbuf = IO::Buffer.new(1024) # what a read gets, grown to the most asked for
     @rbuf = "".b
     @eof = false
+    ObjectSpace.define_finalizer(self, ESPSSL.finalizer(@session))
   end
 
   # the server's name, for SNI and the certificate check
@@ -115,20 +130,22 @@ class SSLSocket
     if host.nil? && ctx.verify_mode == SSLContext::VERIFY_PEER
       raise SocketError, "SSLSocket#hostname= is needed to verify the server (or use SSLSocket.open)"
     end
-    @handle = ESPSSL.check(ESPSSL.espinel_ssl_connect(@tcp_socket.fileno, host, ctx.verify_mode,
-                                                      ctx.ca_pem, ctx.ca_pem.bytesize,
-                                                      ctx.cert_pem, ctx.cert_pem.bytesize,
-                                                      ctx.key_pem, ctx.key_pem.bytesize, timeout_ms))
+    rc = ESPSSL.espinel_ssl_connect(@session, @tcp_socket.fileno, host, ctx.verify_mode,
+                                    ctx.ca_pem, ctx.ca_pem.bytesize,
+                                    ctx.cert_pem, ctx.cert_pem.bytesize,
+                                    ctx.key_pem, ctx.key_pem.bytesize, timeout_ms)
+    ESPSSL.check(@session, rc)
+    @connected = true
     self
   end
 
-  def connected? = @handle >= 0
-  def closed? = @handle < 0
-  def ready? = @rbuf.bytesize > 0 || (connected? && ESPSSL.espinel_ssl_pending(@handle) > 0)
+  def connected? = @connected
+  def closed? = !@connected
+  def ready? = @rbuf.bytesize > 0 || (connected? && ESPSSL.espinel_ssl_pending(@session) > 0)
 
   def syswrite(data)
     s = data.to_s
-    ESPSSL.check(ESPSSL.espinel_ssl_write(handle, s, s.bytesize, timeout_ms))
+    ESPSSL.check(@session, ESPSSL.espinel_ssl_write(session, s, s.bytesize, timeout_ms))
   end
 
   def write(*strs)
@@ -233,9 +250,9 @@ class SSLSocket
   end
 
   def close
-    if @handle >= 0
-      ESPSSL.espinel_ssl_close(@handle)
-      @handle = -1
+    if @connected
+      ESPSSL.espinel_ssl_close(@session)
+      @connected = false
     end
     @tcp_socket.close if @sync_close && !@tcp_socket.closed?
     nil
@@ -249,23 +266,24 @@ class SSLSocket
   def remote_port = @tcp_socket.peeraddr[1]
 
   # the protocol, as Mbed TLS names it ("TLSv1.2")
-  def ssl_version = connected? ? ESPSSL.espinel_ssl_version(@handle) : nil
+  def ssl_version = connected? ? ESPSSL.espinel_ssl_version(@session) : nil
 
   # [cipher suite, protocol], Mbed TLS's names
-  def cipher = connected? ? [ESPSSL.espinel_ssl_cipher(@handle), ssl_version] : nil
+  def cipher = connected? ? [ESPSSL.espinel_ssl_cipher(@session), ssl_version] : nil
 
   def state = connected? ? "connected" : "closed"
 
   # Mbed TLS's verification flags for the server's certificate: 0 when it
   # was verified (MBEDTLS_X509_BADCERT_* bits otherwise; with VERIFY_NONE,
   # MBEDTLS_X509_BADCERT_SKIP_VERIFY, 128)
-  def verify_result = connected? ? ESPSSL.espinel_ssl_verify_result(@handle) : nil
+  def verify_result = connected? ? ESPSSL.espinel_ssl_verify_result(@session) : nil
 
   private
 
-  def handle
-    raise IOError, "closed stream" if @handle < 0
-    @handle
+  # the session, which a read or write needs connected
+  def session
+    raise IOError, "closed stream" unless @connected
+    @session
   end
 
   def timeout_ms
@@ -276,11 +294,12 @@ class SSLSocket
   # the next bytes from the session, up to max; nil at the end
   def fill(max)
     return nil if @eof
-    n = ESPSSL.check(ESPSSL.espinel_ssl_read(handle, max, timeout_ms))
+    @inbuf.resize(max) if @inbuf.size < max
+    n = ESPSSL.check(@session, ESPSSL.espinel_ssl_read(session, @inbuf, max, timeout_ms))
     if n == 0
       @eof = true
       return nil
     end
-    ESPSSL.espinel_ssl_out
+    @inbuf.get_string(0, n)
   end
 end

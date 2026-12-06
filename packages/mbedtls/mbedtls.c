@@ -3,9 +3,8 @@
    ESP-IDF v6 carries Mbed TLS 4, where PSA Crypto replaces the old
    primitives (mbedtls_sha256_*, mbedtls_aes_*, mbedtls_gcm_*). A PSA
    multipart operation cannot outlive the C call that starts it here: ESP's
-   PSA drivers malloc their contexts, and Spinel's ffi pointers are not
-   collected, nor is anything finalized. So no context here lives in memory
-   of its own:
+   PSA drivers malloc their contexts, which nothing would free with the
+   Ruby object. So no context here lives in memory of its own:
 
    - The streaming objects (Digest, HMAC, CMAC, Cipher) keep their context
      in an IO::Buffer the Ruby object owns, which the GC frees with it. That
@@ -19,10 +18,12 @@
      work and frees the context before returning; a generated key is made
      with PSA, copied out and destroyed in the same call.
 
-   A call that produces bytes leaves them in one buffer, which
-   espinel_tls_out() hands to Ruby (a :binstr return), and answers their
-   count, or a negative error: Mbed TLS's or PSA's own, or one of TLS_ERR_*
-   below (espinel_tls_error names either). */
+   A call that produces bytes writes them to the buffer Ruby passes (out,
+   cap bytes: an IO::Buffer, which Ruby reads with get_string) and answers
+   their count, or a negative error: Mbed TLS's or PSA's own, or one of
+   TLS_ERR_* below (espinel_tls_error names either). Nothing here keeps
+   state between calls but in the memory Ruby hands it, so every program
+   that calls it at once has its own. */
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -36,8 +37,6 @@
 #include "mbedtls/pk.h"
 #include "mbedtls/platform_util.h"
 #include "psa/crypto.h"
-#include "espinel_task.h"
-
 
 #define TLS_ERR_STATE    (-0x10001)    /* called out of order */
 #define TLS_ERR_LENGTH   (-0x10002)   /* a key, IV or tag of the wrong size */
@@ -46,15 +45,10 @@
 #define TLS_ERR_CURVE    (-0x10005)    /* an unknown curve name */
 #define TLS_ERR_NO_MEM   (-0x10006)
 #define TLS_ERR_ALG      (-0x10007)      /* an unsupported digest */
+#define TLS_ERR_BUFFER   (-0x10008)   /* the output buffer is too small */
 
-/* the calling program's message buffer (packages/task) */
-static char *error_buf(void) {
-  static const char key;
-  return espinel_vm_local(&key, 128, NULL);
-}
-
-const char *espinel_tls_error(int err) {
-  char *buf = error_buf();
+/* err's message: a literal, or written to buf (cap bytes) */
+const char *espinel_tls_error(int err, char *buf, size_t cap) {
   switch (err) {
   case TLS_ERR_STATE: return "called out of order";
   case TLS_ERR_LENGTH: return "invalid length";
@@ -63,59 +57,10 @@ const char *espinel_tls_error(int err) {
   case TLS_ERR_CURVE: return "invalid curve name";
   case TLS_ERR_NO_MEM: return "out of memory";
   case TLS_ERR_ALG: return "unsupported digest";
+  case TLS_ERR_BUFFER: return "output buffer too small";
   }
-  if (!buf) return "out of memory";
-  mbedtls_strerror(err, buf, 128);
+  mbedtls_strerror(err, buf, cap);
   return buf;
-}
-
-/* ---- the result buffer ----
-
-   The calling program's (packages/task), from the call that fills it to
-   the espinel_tls_out that hands it to Ruby. Every call that writes
-   OUT->p has reserved it first, so OUT is not NULL there. */
-
-typedef struct {
-  unsigned char *p;
-  size_t cap, len;
-} out_buf;
-
-static void out_free(void *block) { free(((out_buf *)block)->p); }
-
-static out_buf *out_get(void) {
-  static const char key;
-  return espinel_vm_local(&key, sizeof(out_buf), out_free);
-}
-#define OUT out_get()
-
-static unsigned char *out_reserve(size_t n) {
-  out_buf *b = OUT;
-  if (!b) return NULL;
-  if (n > b->cap) {
-    unsigned char *p = realloc(b->p, n);
-    if (!p) return NULL;
-    b->p = p;
-    b->cap = n;
-  }
-  return b->p;
-}
-
-static int out_set(size_t n) {
-  out_buf *b = OUT;
-  if (b) b->len = n;
-  return (int)n;
-}
-
-static int out_copy(const void *p, size_t n) {
-  if (!out_reserve(n ? n : 1)) return TLS_ERR_NO_MEM;
-  memcpy(OUT->p, p, n);
-  return out_set(n);
-}
-
-const char *espinel_tls_out(void) {
-  out_buf *b = OUT;
-  espinel_ffi_bin_len(b ? (int)b->len : 0);
-  return b && b->p ? (const char *)b->p : "";
 }
 
 /* ---- SHA-1 and SHA-256 on the SHA peripheral ----
@@ -218,12 +163,12 @@ int espinel_tls_digest_update(digest_t *d, const unsigned char *in, size_t n) {
   return 0;
 }
 
-int espinel_tls_digest_finish(digest_t *d) {
+int espinel_tls_digest_finish(digest_t *d, unsigned char *out, size_t cap) {
   if (d->finished) return TLS_ERR_STATE;
-  if (!out_reserve(32)) return TLS_ERR_NO_MEM;
+  if (cap < sha_len(&d->sha)) return TLS_ERR_BUFFER;
   d->finished = true;
-  sha_finish(&d->sha, OUT->p);
-  return out_set(sha_len(&d->sha));
+  sha_finish(&d->sha, out);
+  return (int)sha_len(&d->sha);
 }
 
 /* the hash of data, for a signature */
@@ -280,21 +225,21 @@ int espinel_tls_hmac_update(hmac_t *h, const unsigned char *in, size_t n) {
   return 0;
 }
 
-int espinel_tls_hmac_finish(hmac_t *h) {
+int espinel_tls_hmac_finish(hmac_t *h, unsigned char *out, size_t cap) {
   unsigned char ih[32], opad[64];
   sha_t outer;
   if (h->finished) return TLS_ERR_STATE;
-  if (!out_reserve(32)) return TLS_ERR_NO_MEM;
+  if (cap < 32) return TLS_ERR_BUFFER;
   h->finished = true;
   sha_finish(&h->inner, ih);
   xor_pad(opad, h->k0, 0x5c);
   sha_start(&outer, SHA2_256);
   sha_update(&outer, opad, 64);
   sha_update(&outer, ih, 32);
-  sha_finish(&outer, OUT->p);
+  sha_finish(&outer, out);
   mbedtls_platform_zeroize(opad, sizeof opad);
   mbedtls_platform_zeroize(ih, sizeof ih);
-  return out_set(32);
+  return 32;
 }
 
 /* ---- AES-CMAC (RFC 4493) ---- */
@@ -361,9 +306,9 @@ int espinel_tls_cmac_update(cmac_t *c, const unsigned char *in, size_t n) {
 }
 
 /* The MAC; the state starts over, as Mbed TLS's cmac_finish left it. */
-int espinel_tls_cmac_finish(cmac_t *c) {
+int espinel_tls_cmac_finish(cmac_t *c, unsigned char *out, size_t cap) {
   unsigned char last[16];
-  if (!out_reserve(16)) return TLS_ERR_NO_MEM;
+  if (cap < 16) return TLS_ERR_BUFFER;
   if (c->m_len == 16) {
     for (int i = 0; i < 16; i++) last[i] = c->m[i] ^ c->k1[i];
   } else {
@@ -373,9 +318,9 @@ int espinel_tls_cmac_finish(cmac_t *c) {
     for (int i = 0; i < 16; i++) last[i] ^= c->k2[i];
   }
   int err = cmac_chain(c, last);
-  if (!err) memcpy(OUT->p, c->x, 16);
+  if (!err) memcpy(out, c->x, 16);
   espinel_tls_cmac_reset(c);
-  return err ? err : out_set(16);
+  return err ? err : 16;
 }
 
 /* ---- AES-CBC (PKCS#7 padding) and AES-GCM ---- */
@@ -460,13 +405,14 @@ static int cbc_block(cipher_t *c, const unsigned char *in, unsigned char *dst) {
   return esp_aes_crypt_cbc(&c->u.aes, c->op, 16, c->iv, in, dst);
 }
 
-int espinel_tls_cipher_update(cipher_t *c, const unsigned char *in, size_t n) {
-  if (!out_reserve(n + 16)) return TLS_ERR_NO_MEM;
+/* The bytes in gives, up to n + 16 (CBC lets out a block held back). */
+int espinel_tls_cipher_update(cipher_t *c, const unsigned char *in, size_t n, unsigned char *out, size_t cap) {
+  if (cap < n + 16) return TLS_ERR_BUFFER;
   if (c->mode == MODE_GCM) {
     size_t olen = 0;
     int err = gcm_ready(c);
-    if (!err) err = esp_aes_gcm_update(&c->u.gcm, in, n, OUT->p, n + 16, &olen);
-    return err ? err : out_set(olen);
+    if (!err) err = esp_aes_gcm_update(&c->u.gcm, in, n, out, cap, &olen);
+    return err ? err : (int)olen;
   }
   if (!c->key_set || !c->iv_set || c->finished) return TLS_ERR_STATE;
   size_t produced = 0;
@@ -474,7 +420,7 @@ int espinel_tls_cipher_update(cipher_t *c, const unsigned char *in, size_t n) {
     /* a full block goes out once more input follows it: decryption keeps
        the last one for finish, which strips its padding */
     if (c->buf_len == 16) {
-      int err = cbc_block(c, c->buf, OUT->p + produced);
+      int err = cbc_block(c, c->buf, out + produced);
       if (err) return err;
       produced += 16;
       c->buf_len = 0;
@@ -486,47 +432,49 @@ int espinel_tls_cipher_update(cipher_t *c, const unsigned char *in, size_t n) {
     n -= take;
   }
   if (c->buf_len == 16 && c->op == ESP_AES_ENCRYPT) {
-    int err = cbc_block(c, c->buf, OUT->p + produced);
+    int err = cbc_block(c, c->buf, out + produced);
     if (err) return err;
     produced += 16;
     c->buf_len = 0;
   }
-  return out_set(produced);
+  return (int)produced;
 }
 
-int espinel_tls_cipher_finish(cipher_t *c) {
-  if (!out_reserve(16)) return TLS_ERR_NO_MEM;
+int espinel_tls_cipher_finish(cipher_t *c, unsigned char *out, size_t cap) {
+  if (cap < 16) return TLS_ERR_BUFFER;
   if (c->mode == MODE_GCM) {
     size_t olen = 0;
     int err = gcm_ready(c);
-    if (!err) err = esp_aes_gcm_finish(&c->u.gcm, OUT->p, 16, &olen, c->tag, 16);
+    if (!err) err = esp_aes_gcm_finish(&c->u.gcm, out, 16, &olen, c->tag, 16);
     if (err) return err;
     c->finished = true;
-    return out_set(olen);
+    return (int)olen;
   }
   if (!c->key_set || !c->iv_set || c->finished) return TLS_ERR_STATE;
   c->finished = true;
   if (c->op == ESP_AES_ENCRYPT) {
     unsigned char pad = (unsigned char)(16 - c->buf_len);
     memset(c->buf + c->buf_len, pad, pad);
-    int err = cbc_block(c, c->buf, OUT->p);
-    return err ? err : out_set(16);
+    int err = cbc_block(c, c->buf, out);
+    return err ? err : 16;
   }
   if (c->buf_len != 16) return TLS_ERR_PADDING;
-  int err = cbc_block(c, c->buf, OUT->p);
+  int err = cbc_block(c, c->buf, out);
   if (err) return err;
-  unsigned char pad = OUT->p[15];
+  unsigned char pad = out[15];
   if (pad == 0 || pad > 16) return TLS_ERR_PADDING;
   for (int i = 16 - pad; i < 16; i++)
-    if (OUT->p[i] != pad) return TLS_ERR_PADDING;
-  return out_set(16 - pad);
+    if (out[i] != pad) return TLS_ERR_PADDING;
+  return 16 - pad;
 }
 
 /* GCM's tag after finish; nothing for CBC */
-int espinel_tls_cipher_tag(cipher_t *c) {
-  if (c->mode != MODE_GCM) return out_set(0);
+int espinel_tls_cipher_tag(cipher_t *c, unsigned char *out, size_t cap) {
+  if (c->mode != MODE_GCM) return 0;
   if (!c->finished) return TLS_ERR_STATE;
-  return out_copy(c->tag, 16);
+  if (cap < 16) return TLS_ERR_BUFFER;
+  memcpy(out, c->tag, 16);
+  return 16;
 }
 
 /* 1 when the tag matches the one computed at finish, 0 when not */
@@ -545,21 +493,9 @@ int espinel_tls_cipher_check_tag(cipher_t *c, const unsigned char *tag, size_t n
 int espinel_tls_pk_rsa(void) { return PK_RSA; }
 int espinel_tls_pk_ec(void) { return PK_EC; }
 
-/* what the last parse found */
-typedef struct {
-  int type, private;
-} pk_last_t;
-
-/* the calling program's (packages/task) */
-static pk_last_t *pk_last(void) {
-  static const char key;
-  static pk_last_t none;   /* out of memory: written and read as nothing */
-  pk_last_t *l = espinel_vm_local(&key, sizeof(pk_last_t), NULL);
-  return l ? l : &none;
-}
-
-int espinel_tls_pk_type(void) { return pk_last()->type; }
-int espinel_tls_pk_private(void) { return pk_last()->private; }
+/* the room a key's PEM and a signature take */
+int espinel_tls_pk_pem_max(void) { return 8192; }
+int espinel_tls_pk_signature_max(void) { return MBEDTLS_PK_SIGNATURE_MAX_SIZE; }
 
 /* the key in pem (PEM or DER); private tells which kind it is */
 static int pk_load(mbedtls_pk_context *pk, const char *pem, size_t n, bool *private) {
@@ -589,47 +525,41 @@ static int pk_type(mbedtls_pk_context *pk) {
   return 0;
 }
 
-/* the key as PEM: the private key when it has one */
-static int pk_pem(mbedtls_pk_context *pk, bool private) {
-  if (!out_reserve(8192)) return TLS_ERR_NO_MEM;
-  int err =
-      private ? mbedtls_pk_write_key_pem(pk, OUT->p, OUT->cap) : mbedtls_pk_write_pubkey_pem(pk, OUT->p, OUT->cap);
-  return err ? err : out_set(strlen((const char *)OUT->p));
+/* The key as PEM: the private key when it has one. Its armor says which
+   (Mbed TLS writes "-----BEGIN RSA PRIVATE KEY-----", "-----BEGIN EC
+   PRIVATE KEY-----" or "-----BEGIN PUBLIC KEY-----"), which is how
+   mbedtls.rb tells. */
+static int pk_pem(mbedtls_pk_context *pk, bool private, unsigned char *out, size_t cap) {
+  int err = private ? mbedtls_pk_write_key_pem(pk, out, cap) : mbedtls_pk_write_pubkey_pem(pk, out, cap);
+  return err ? err : (int)strlen((const char *)out);
 }
 
-/* parses a key, answering its PEM (espinel_tls_pk_type and _private tell
-   the rest); want is the type asked for, or 0 for either */
-int espinel_tls_pk_parse(const char *pem, size_t n, int want) {
+/* parses a key, answering its PEM; want is the type asked for, or 0 for
+   either */
+int espinel_tls_pk_parse(const char *pem, size_t n, int want, unsigned char *out, size_t cap) {
   mbedtls_pk_context pk;
   bool private;
   mbedtls_pk_init(&pk);
   int err = pk_load(&pk, pem, n, &private);
   if (!err && want && pk_type(&pk) != want) err = TLS_ERR_KEY_TYPE;
-  if (!err) {
-    pk_last()->type = pk_type(&pk);
-    pk_last()->private = private;
-    err = pk_pem(&pk, private);
-  }
+  if (!err) err = pk_pem(&pk, private, out, cap);
   mbedtls_pk_free(&pk);
   return err;
 }
 
-int espinel_tls_pk_public(const char *pem, size_t n) {
+int espinel_tls_pk_public(const char *pem, size_t n, unsigned char *out, size_t cap) {
   mbedtls_pk_context pk;
   bool private;
   mbedtls_pk_init(&pk);
   int err = pk_load(&pk, pem, n, &private);
-  if (!err) {
-    pk_last()->type = pk_type(&pk);
-    pk_last()->private = 0;
-    err = pk_pem(&pk, false);
-  }
+  if (!err) err = pk_pem(&pk, false, out, cap);
   mbedtls_pk_free(&pk);
   return err;
 }
 
 /* a key PSA generates with attr, answered as PEM; the PSA key is gone after */
-static int pk_generate(psa_key_attributes_t *attr, const uint8_t *exponent, size_t exponent_len, int type) {
+static int pk_generate(psa_key_attributes_t *attr, const uint8_t *exponent, size_t exponent_len, unsigned char *out,
+                       size_t cap) {
   mbedtls_svc_key_id_t id;
   psa_set_key_usage_flags(attr, PSA_KEY_USAGE_EXPORT);
   psa_status_t st;
@@ -645,16 +575,12 @@ static int pk_generate(psa_key_attributes_t *attr, const uint8_t *exponent, size
   mbedtls_pk_init(&pk);
   int err = mbedtls_pk_copy_from_psa(id, &pk);
   psa_destroy_key(id);
-  if (!err) {
-    pk_last()->type = type;
-    pk_last()->private = 1;
-    err = pk_pem(&pk, true);
-  }
+  if (!err) err = pk_pem(&pk, true, out, cap);
   mbedtls_pk_free(&pk);
   return err;
 }
 
-int espinel_tls_pk_generate_rsa(int bits, int exponent) {
+int espinel_tls_pk_generate_rsa(int bits, int exponent, unsigned char *out, size_t cap) {
   psa_key_attributes_t attr = PSA_KEY_ATTRIBUTES_INIT;
   uint8_t e[4];
   size_t e_len = 0;
@@ -666,7 +592,7 @@ int espinel_tls_pk_generate_rsa(int bits, int exponent) {
   }
   psa_set_key_type(&attr, PSA_KEY_TYPE_RSA_KEY_PAIR);
   psa_set_key_bits(&attr, bits);
-  return pk_generate(&attr, e, e_len, PK_RSA);
+  return pk_generate(&attr, e, e_len, out, cap);
 }
 
 /* the curves Mbed TLS named, as PSA's family and size */
@@ -684,33 +610,33 @@ static const struct {
   { "brainpoolP512r1", PSA_ECC_FAMILY_BRAINPOOL_P_R1, 512 },
 };
 
-int espinel_tls_pk_generate_ec(const char *curve) {
+int espinel_tls_pk_generate_ec(const char *curve, unsigned char *out, size_t cap) {
   for (size_t i = 0; i < sizeof curves / sizeof curves[0]; i++) {
     if (strcmp(curve, curves[i].name) != 0) continue;
     psa_key_attributes_t attr = PSA_KEY_ATTRIBUTES_INIT;
     psa_set_key_type(&attr, PSA_KEY_TYPE_ECC_KEY_PAIR(curves[i].family));
     psa_set_key_bits(&attr, curves[i].bits);
-    return pk_generate(&attr, NULL, 0, PK_EC);
+    return pk_generate(&attr, NULL, 0, out, cap);
   }
   return TLS_ERR_CURVE;
 }
 
 /* the signature of data's alg hash */
-int espinel_tls_pk_sign(const char *pem, size_t n, int alg, const unsigned char *data, size_t dn) {
+int espinel_tls_pk_sign(const char *pem, size_t n, int alg, const unsigned char *data, size_t dn, unsigned char *out,
+                        size_t cap) {
   unsigned char hash[32];
   size_t hash_len, sig_len = 0;
   mbedtls_pk_context pk;
   bool private;
-  if (!out_reserve(MBEDTLS_PK_SIGNATURE_MAX_SIZE)) return TLS_ERR_NO_MEM;
+  if (cap < MBEDTLS_PK_SIGNATURE_MAX_SIZE) return TLS_ERR_BUFFER;
   int err = hash_of(alg, data, dn, hash, &hash_len);
   if (err) return err;
   mbedtls_pk_init(&pk);
   err = pk_load(&pk, pem, n, &private);
   if (!err && !private) err = TLS_ERR_KEY_TYPE;
-  if (!err)
-    err = mbedtls_pk_sign(&pk, (mbedtls_md_type_t)alg, hash, hash_len, OUT->p, MBEDTLS_PK_SIGNATURE_MAX_SIZE, &sig_len);
+  if (!err) err = mbedtls_pk_sign(&pk, (mbedtls_md_type_t)alg, hash, hash_len, out, cap, &sig_len);
   mbedtls_pk_free(&pk);
-  return err ? err : out_set(sig_len);
+  return err ? err : (int)sig_len;
 }
 
 /* 1 when sig signs data's alg hash, 0 when it does not */

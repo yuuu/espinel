@@ -2,31 +2,31 @@
 # HMAC, CMAC, Cipher and PKey::RSA / PKey::EC, on ESP-IDF's SHA and AES
 # peripherals and Mbed TLS's keys. The C half is mbedtls.c in this package.
 #
-# The streaming objects keep their C context in an IO::Buffer, so the GC
-# frees it with them; a key is kept as its PEM. `free` is there for
-# PicoRuby's sake and does nothing, as in PicoRuby.
+# The streaming objects keep their C context, and the buffer the C writes
+# their results to, in IO::Buffers, so the GC frees them with the object; a
+# key is kept as its PEM. `free` is there for PicoRuby's sake and does
+# nothing, as in PicoRuby.
 module ESPMbedTLS
-  ffi_func :espinel_tls_out, [], :binstr
-  ffi_func :espinel_tls_error, [:int], :str
+  ffi_func :espinel_tls_error, [:int, :ptr, :size_t], :str
 
   ffi_func :espinel_tls_md_sha1, [], :int
   ffi_func :espinel_tls_md_sha256, [], :int
   ffi_func :espinel_tls_digest_size, [], :int
   ffi_func :espinel_tls_digest_start, [:ptr, :int], :int
   ffi_func :espinel_tls_digest_update, [:ptr, :str, :size_t], :int
-  ffi_func :espinel_tls_digest_finish, [:ptr], :int
+  ffi_func :espinel_tls_digest_finish, [:ptr, :ptr, :size_t], :int
 
   ffi_func :espinel_tls_hmac_size, [], :int
   ffi_func :espinel_tls_hmac_start, [:ptr, :str, :size_t], :int
   ffi_func :espinel_tls_hmac_reset, [:ptr], :int
   ffi_func :espinel_tls_hmac_update, [:ptr, :str, :size_t], :int
-  ffi_func :espinel_tls_hmac_finish, [:ptr], :int
+  ffi_func :espinel_tls_hmac_finish, [:ptr, :ptr, :size_t], :int
 
   ffi_func :espinel_tls_cmac_size, [], :int
   ffi_func :espinel_tls_cmac_start, [:ptr, :str, :size_t], :int
   ffi_func :espinel_tls_cmac_reset, [:ptr], :int
   ffi_func :espinel_tls_cmac_update, [:ptr, :str, :size_t], :int
-  ffi_func :espinel_tls_cmac_finish, [:ptr], :int
+  ffi_func :espinel_tls_cmac_finish, [:ptr, :ptr, :size_t], :int
 
   ffi_func :espinel_tls_mode_cbc, [], :int
   ffi_func :espinel_tls_mode_gcm, [], :int
@@ -36,32 +36,35 @@ module ESPMbedTLS
   ffi_func :espinel_tls_cipher_set_key, [:ptr, :str, :size_t], :int
   ffi_func :espinel_tls_cipher_set_iv, [:ptr, :str, :size_t], :int
   ffi_func :espinel_tls_cipher_update_ad, [:ptr, :str, :size_t], :int
-  ffi_func :espinel_tls_cipher_update, [:ptr, :str, :size_t], :int
-  ffi_func :espinel_tls_cipher_finish, [:ptr], :int
-  ffi_func :espinel_tls_cipher_tag, [:ptr], :int
+  ffi_func :espinel_tls_cipher_update, [:ptr, :str, :size_t, :ptr, :size_t], :int
+  ffi_func :espinel_tls_cipher_finish, [:ptr, :ptr, :size_t], :int
+  ffi_func :espinel_tls_cipher_tag, [:ptr, :ptr, :size_t], :int
   ffi_func :espinel_tls_cipher_check_tag, [:ptr, :str, :size_t], :int
 
   ffi_func :espinel_tls_pk_rsa, [], :int
   ffi_func :espinel_tls_pk_ec, [], :int
-  ffi_func :espinel_tls_pk_type, [], :int
-  ffi_func :espinel_tls_pk_private, [], :int
-  ffi_func :espinel_tls_pk_parse, [:str, :size_t, :int], :int
-  ffi_func :espinel_tls_pk_public, [:str, :size_t], :int
-  ffi_func :espinel_tls_pk_generate_rsa, [:int, :int], :int
-  ffi_func :espinel_tls_pk_generate_ec, [:str], :int
-  ffi_func :espinel_tls_pk_sign, [:str, :size_t, :int, :str, :size_t], :int
+  ffi_func :espinel_tls_pk_pem_max, [], :int
+  ffi_func :espinel_tls_pk_signature_max, [], :int
+  ffi_func :espinel_tls_pk_parse, [:str, :size_t, :int, :ptr, :size_t], :int
+  ffi_func :espinel_tls_pk_public, [:str, :size_t, :ptr, :size_t], :int
+  ffi_func :espinel_tls_pk_generate_rsa, [:int, :int, :ptr, :size_t], :int
+  ffi_func :espinel_tls_pk_generate_ec, [:str, :ptr, :size_t], :int
+  ffi_func :espinel_tls_pk_sign, [:str, :size_t, :int, :str, :size_t, :ptr, :size_t], :int
   ffi_func :espinel_tls_pk_verify, [:str, :size_t, :int, :str, :size_t, :str, :size_t], :int
 
   # rc when it is not an error; raises klass otherwise
   def self.check(rc, what, klass = RuntimeError)
-    raise klass, "#{what}: #{ESPMbedTLS.espinel_tls_error(rc)}" if rc < 0
+    if rc < 0
+      buf = IO::Buffer.new(128)
+      raise klass, "#{what}: #{ESPMbedTLS.espinel_tls_error(rc, buf, buf.size)}"
+    end
     rc
   end
 
-  # the bytes a call left, once check has passed it
-  def self.out(rc, what, klass = RuntimeError)
+  # the rc bytes a call wrote to buf, once check has passed it
+  def self.out(buf, rc, what, klass = RuntimeError)
     ESPMbedTLS.check(rc, what, klass)
-    ESPMbedTLS.espinel_tls_out
+    buf.get_string(0, rc)
   end
 end
 
@@ -78,6 +81,7 @@ module MbedTLS
       @algorithm = SUPPORTED_ALGORITHMS[algorithm] || 0
       raise ArgumentError, "invalid algorithm" if @algorithm == 0
       @ctx = IO::Buffer.new(ESPMbedTLS.espinel_tls_digest_size)
+      @out = IO::Buffer.new(32)
       ESPMbedTLS.check(ESPMbedTLS.espinel_tls_digest_start(@ctx, @algorithm), "Digest")
     end
 
@@ -87,7 +91,7 @@ module MbedTLS
     end
 
     def finish
-      ESPMbedTLS.out(ESPMbedTLS.espinel_tls_digest_finish(@ctx), "Digest#finish")
+      ESPMbedTLS.out(@out, ESPMbedTLS.espinel_tls_digest_finish(@ctx, @out, @out.size), "Digest#finish")
     end
 
     def free = nil
@@ -97,6 +101,7 @@ module MbedTLS
     def initialize(key, digest)
       raise ArgumentError, "Unsupported digest: #{digest}" unless digest.downcase == "sha256"
       @ctx = IO::Buffer.new(ESPMbedTLS.espinel_tls_hmac_size)
+      @out = IO::Buffer.new(32)
       ESPMbedTLS.check(ESPMbedTLS.espinel_tls_hmac_start(@ctx, key, key.bytesize), "HMAC", ArgumentError)
     end
 
@@ -111,7 +116,7 @@ module MbedTLS
     end
 
     def digest
-      ESPMbedTLS.out(ESPMbedTLS.espinel_tls_hmac_finish(@ctx), "HMAC#digest")
+      ESPMbedTLS.out(@out, ESPMbedTLS.espinel_tls_hmac_finish(@ctx, @out, @out.size), "HMAC#digest")
     end
 
     def hexdigest
@@ -126,6 +131,7 @@ module MbedTLS
       raise ArgumentError, "Unsupported digest: #{digest}" unless digest.downcase == "aes"
       raise ArgumentError, "Invalid key length: `#{key.inspect}`" unless key.bytesize == 16
       @ctx = IO::Buffer.new(ESPMbedTLS.espinel_tls_cmac_size)
+      @out = IO::Buffer.new(16)
       ESPMbedTLS.check(ESPMbedTLS.espinel_tls_cmac_start(@ctx, key, key.bytesize), "CMAC", ArgumentError)
     end
 
@@ -140,7 +146,7 @@ module MbedTLS
     end
 
     def digest
-      ESPMbedTLS.out(ESPMbedTLS.espinel_tls_cmac_finish(@ctx), "CMAC#digest")
+      ESPMbedTLS.out(@out, ESPMbedTLS.espinel_tls_cmac_finish(@ctx, @out, @out.size), "CMAC#digest")
     end
 
     def free = nil
@@ -172,6 +178,8 @@ module MbedTLS
       @key_len = suite[1]
       @iv_len = @mode == GCM ? 12 : 16
       @ctx = IO::Buffer.new(ESPMbedTLS.espinel_tls_cipher_size)
+      # update writes up to its input's length + 16, and grows this to fit
+      @out = IO::Buffer.new(64)
       ESPMbedTLS.espinel_tls_cipher_start(@ctx, @mode, @key_len)
     end
 
@@ -203,15 +211,18 @@ module MbedTLS
     end
 
     def update(input)
-      ESPMbedTLS.out(ESPMbedTLS.espinel_tls_cipher_update(@ctx, input, input.bytesize), "Cipher#update")
+      need = input.bytesize + 16
+      @out.resize(need) if @out.size < need
+      rc = ESPMbedTLS.espinel_tls_cipher_update(@ctx, input, input.bytesize, @out, @out.size)
+      ESPMbedTLS.out(@out, rc, "Cipher#update")
     end
 
     def finish
-      ESPMbedTLS.out(ESPMbedTLS.espinel_tls_cipher_finish(@ctx), "Cipher#finish")
+      ESPMbedTLS.out(@out, ESPMbedTLS.espinel_tls_cipher_finish(@ctx, @out, @out.size), "Cipher#finish")
     end
 
     def write_tag
-      ESPMbedTLS.out(ESPMbedTLS.espinel_tls_cipher_tag(@ctx), "Cipher#write_tag")
+      ESPMbedTLS.out(@out, ESPMbedTLS.espinel_tls_cipher_tag(@ctx, @out, @out.size), "Cipher#write_tag")
     end
 
     def check_tag(tag)
@@ -227,11 +238,22 @@ module MbedTLS
 
     RSA_TYPE = ESPMbedTLS.espinel_tls_pk_rsa
     EC_TYPE = ESPMbedTLS.espinel_tls_pk_ec
+    PEM_MAX = ESPMbedTLS.espinel_tls_pk_pem_max
+    SIGNATURE_MAX = ESPMbedTLS.espinel_tls_pk_signature_max
+
+    # Whether pem, as Mbed TLS writes it, is a private key's: its armor is
+    # "-----BEGIN RSA PRIVATE KEY-----", "-----BEGIN EC PRIVATE KEY-----"
+    # or "-----BEGIN PUBLIC KEY-----"
+    def self.private_pem?(pem)
+      pem.include?("PRIVATE KEY-----")
+    end
 
     class PKeyBase
       def sign(digest, input)
-        rc = ESPMbedTLS.espinel_tls_pk_sign(@pem, @pem.bytesize, digest.algorithm, input, input.bytesize)
-        ESPMbedTLS.out(rc, "PKey error", PKeyError)
+        buf = IO::Buffer.new(SIGNATURE_MAX)
+        rc = ESPMbedTLS.espinel_tls_pk_sign(@pem, @pem.bytesize, digest.algorithm, input, input.bytesize,
+                                            buf, buf.size)
+        ESPMbedTLS.out(buf, rc, "PKey error", PKeyError)
       end
 
       def verify(digest, signature, input)
@@ -253,12 +275,15 @@ module MbedTLS
 
       # reads key (PEM or DER) of type
       def load(key, type)
-        @pem = ESPMbedTLS.out(ESPMbedTLS.espinel_tls_pk_parse(key, key.bytesize, type), "PKey error", PKeyError)
-        @private_key = ESPMbedTLS.espinel_tls_pk_private != 0
+        buf = IO::Buffer.new(PEM_MAX)
+        rc = ESPMbedTLS.espinel_tls_pk_parse(key, key.bytesize, type, buf, buf.size)
+        @pem = ESPMbedTLS.out(buf, rc, "PKey error", PKeyError)
+        @private_key = PKey.private_pem?(@pem)
       end
 
       def public_pem
-        ESPMbedTLS.out(ESPMbedTLS.espinel_tls_pk_public(@pem, @pem.bytesize), "PKey error", PKeyError)
+        buf = IO::Buffer.new(PEM_MAX)
+        ESPMbedTLS.out(buf, ESPMbedTLS.espinel_tls_pk_public(@pem, @pem.bytesize, buf, buf.size), "PKey error", PKeyError)
       end
     end
 
@@ -266,8 +291,9 @@ module MbedTLS
       # RSA.new(pem) reads a key; RSA.new(bits, exponent = 65537) makes one
       def initialize(key, exponent = 65537)
         if key.is_a?(Integer)
-          rc = ESPMbedTLS.espinel_tls_pk_generate_rsa(key, exponent)
-          @pem = ESPMbedTLS.out(rc, "PKey error", PKeyError)
+          buf = IO::Buffer.new(PEM_MAX)
+          rc = ESPMbedTLS.espinel_tls_pk_generate_rsa(key, exponent, buf, buf.size)
+          @pem = ESPMbedTLS.out(buf, rc, "PKey error", PKeyError)
           @private_key = true
         else
           load(key, RSA_TYPE)
@@ -287,7 +313,8 @@ module MbedTLS
       end
 
       def self.generate(curve = "secp256r1")
-        new(ESPMbedTLS.out(ESPMbedTLS.espinel_tls_pk_generate_ec(curve), "PKey error", PKeyError))
+        buf = IO::Buffer.new(PEM_MAX)
+        new(ESPMbedTLS.out(buf, ESPMbedTLS.espinel_tls_pk_generate_ec(curve, buf, buf.size), "PKey error", PKeyError))
       end
 
       def public_key = EC.new(public_pem)

@@ -63,13 +63,20 @@ kept in a separate work log, not in this repository.
   values into Ruby.
   A package's C is linked once for the whole firmware, and every VM
   calls the same copy, so it never names Spinel's globals (a VM's are
-  local to it; a reference shows up as undefined at the final link). It
-  reaches the calling program's VM through `packages/task/espinel_task.h`:
-  `espinel_ffi_bin_len(n)` for a `:binstr` return's length,
-  `espinel_vm_current()` for the VM's GC figures and stack, and
-  `espinel_vm_local(key, size, fini)` for what it keeps for one program
-  between calls (a result buffer, `ssl_socket`'s sessions), freed when the
-  program ends. A static would be shared by every VM at once.
+  local to it; a reference shows up as undefined at the final link). A
+  static would be shared by every VM at once. What a package keeps
+  between calls belongs, where it can, to the Ruby object: an `IO::Buffer`
+  it owns, passed as a `:ptr` (the GC frees it with the object), with
+  `ObjectSpace.define_finalizer` for what C allocates behind it (the
+  callable must not hold the object itself; Spinel runs it after the
+  collection that frees the object, or when the program ends). Bytes go
+  back the same way, written to a buffer Ruby passes and read with
+  `get_string` (BINARY), so `mbedtls` and `ssl_socket` need nothing of
+  `task`. Otherwise it reaches the calling program's VM through
+  `packages/task/espinel_task.h`: `espinel_ffi_bin_len(n)` for a
+  `:binstr` return's length, `espinel_vm_current()` for the VM's GC
+  figures and stack, and `espinel_vm_local(key, size, fini)` for what it
+  keeps for one program between calls, freed when the program ends.
   Peripheral packages follow the mruby / mruby/c peripheral interface guide
   (github.com/mruby/microcontroller-peripheral-interface-guide): its class
   names, methods and keyword parameters. An `esp_err_t` other than `ESP_OK`
@@ -129,8 +136,9 @@ kept in a separate work log, not in this repository.
     collects until a full cycle has run, freeing the program's objects.
   - Code linked once for the whole firmware (`task.c`, `port/sp_esp.c`,
     the packages' C) must keep no state of one Ruby program's in a static:
-    two VMs call it at once. The packages use `espinel_vm_local`;
-    `nanosleep` keeps its timer and semaphore in `__thread`.
+    two VMs call it at once. The packages keep it in memory the Ruby
+    object owns, or with `espinel_vm_local`; `nanosleep` keeps its timer
+    and semaphore in `__thread`.
 - `components/spinel/`: Spinel's runtime (`RT_MEMBERS` and `RE_SRC` of
   Spinel's Makefile, which the list in `CMakeLists.txt` must mirror),
   compiled from `$SPINEL_DIR/lib` as it is into the archive `espinel_rt`,
@@ -200,20 +208,25 @@ The model for all of this is Spinel's own wasm32-wasi port
   refusing a block are Spinel's, on any host.
 - `packages/mbedtls/`: ESP-IDF v6 carries Mbed TLS 4, which drops the old
   primitives (`mbedtls_sha256_*`, `mbedtls_aes_*`, `mbedtls_gcm_*`, RNG
-  callbacks) for PSA Crypto. Nothing finalizes an ffi `:ptr`, so no context
-  lives in memory of its own, and a PSA multipart operation cannot outlive
-  a call (ESP's PSA drivers `malloc` theirs). Digest/HMAC/CMAC/Cipher keep
-  their state in an `IO::Buffer` the Ruby object owns: SHA-1/SHA-256 on the
+  callbacks) for PSA Crypto. No context lives in memory of its own, and a
+  PSA multipart operation cannot outlive a call (ESP's PSA drivers
+  `malloc` theirs, which nothing would free). Digest/HMAC/CMAC/Cipher keep
+  their state, and the buffer their results are written to, in
+  `IO::Buffer`s the Ruby object owns: SHA-1/SHA-256 on the
   SHA peripheral through `sha/sha_core.h` (the state saved between calls,
   as ESP's PSA driver does), AES and GCM through `aes/esp_aes.h` and
   `aes/esp_aes_gcm.h` (plain structs); HMAC and CMAC are built on those. A
   key is kept as its PEM and parsed by every call; a generated key is made
   with `psa_generate_key`, copied into a `mbedtls_pk_context` and
-  destroyed in the same call. Spinel's `Base64.decode64` answers UTF-8 where CRuby's
+  destroyed in the same call. Whether a PEM is a private key's is read
+  from the armor Mbed TLS writes. Spinel's `Base64.decode64` answers UTF-8 where CRuby's
   answers ASCII-8BIT, so its result compares unequal to the binary Strings
   the package returns until `.b`.
-- `packages/ssl_socket/`: TLS sessions live in a C table of four (each
-  VM's), freed by `close`, or when the program ends. They run over the
+- `packages/ssl_socket/`: a TLS session lives in an `IO::Buffer` the
+  SSLSocket owns (the contexts point into it; it is never resized). What
+  Mbed TLS allocates for it (about 20 KB) is freed by `close`, or by the
+  socket's finalizer, which only frees: by then the descriptor may be
+  closed, or another socket's. Sessions run over the
   TCPSocket's descriptor with `send`/`recv`, waiting with `select`
   (Spinel's sockets are blocking; a deadline is waited on before each
   call). With no CA the config is
