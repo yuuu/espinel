@@ -107,6 +107,9 @@ int execvp(const char *f, char *const a[]) { (void)f; (void)a; errno = ENOSYS; r
 pid_t waitpid(pid_t p, int *st, int fl) { (void)p; (void)st; (void)fl; errno = ECHILD; return -1; }
 int setpgid(pid_t p, pid_t g) { (void)p; (void)g; errno = ENOSYS; return -1; }
 pid_t setsid(void) { errno = ENOSYS; return -1; }
+/* no job control: the console is never another group's (sp_io's background read check) */
+pid_t getpgrp(void) { return 0; }
+pid_t tcgetpgrp(int fd) { (void)fd; errno = ENOTTY; return -1; }
 
 /* resource limits */
 int getrlimit(int r, struct rlimit *l) { (void)r; (void)l; errno = ENOSYS; return -1; }
@@ -216,34 +219,58 @@ int pause(void) {
   for (;;) vTaskDelay(portMAX_DELAY);
 }
 
+/* A character device (the console) is always writable: a write waits in
+   its driver, and nothing in this process has to run to drain it. The VFS's
+   select never reports the console writable, and Spinel waits for POLLOUT
+   before every write to $stderr (a character device, sync), which then
+   waited forever. */
+static int poll_chr_writable(int fd) {
+  struct stat st;
+  return fstat(fd, &st) == 0 && S_ISCHR(st.st_mode);
+}
+
 /* poll on the VFS's select */
 int poll(struct pollfd *fds, nfds_t n, int timeout_ms) {
   fd_set rd, wr, ex;
   FD_ZERO(&rd);
   FD_ZERO(&wr);
   FD_ZERO(&ex);
-  int maxfd = -1;
+  int maxfd = -1, now = 0;
   for (nfds_t i = 0; i < n; i++) {
     fds[i].revents = 0;
     int fd = fds[i].fd;
     if (fd < 0) continue;
     if (fd >= FD_SETSIZE) {
       fds[i].revents = POLLNVAL;
+      now = 1;
       continue;
     }
     if (fds[i].events & POLLIN) FD_SET(fd, &rd);
-    if (fds[i].events & POLLOUT) FD_SET(fd, &wr);
+    if (fds[i].events & POLLOUT) {
+      if (poll_chr_writable(fd)) {
+        fds[i].revents = POLLOUT;
+        now = 1;
+      } else {
+        FD_SET(fd, &wr);
+      }
+    }
     FD_SET(fd, &ex);
     if (fd > maxfd) maxfd = fd;
   }
   struct timeval tv, *tvp = NULL;
+  if (now) timeout_ms = 0; /* an answer is ready: do not wait for more */
   if (timeout_ms >= 0) {
     tv.tv_sec = timeout_ms / 1000;
     tv.tv_usec = (timeout_ms % 1000) * 1000;
     tvp = &tv;
   }
   int rc = select(maxfd + 1, &rd, &wr, &ex, tvp);
-  if (rc < 0) return -1;
+  if (rc < 0) {
+    if (!now) return -1;
+    FD_ZERO(&rd);
+    FD_ZERO(&wr);
+    FD_ZERO(&ex);
+  }
   int ready = 0;
   for (nfds_t i = 0; i < n; i++) {
     int fd = fds[i].fd;
