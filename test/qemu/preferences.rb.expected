@@ -1,0 +1,8 @@
+nil
+"hello, flash"
+"overwritten"
+"overwritten"
+nil
+deleting twice is fine
+ArgumentError: Preferences key too long (15 at most): a_key_much_too_long
+ArgumentError: Preferences namespace too long (15 at most): a_namespace_too_long

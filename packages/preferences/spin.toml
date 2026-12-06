@@ -1,0 +1,4 @@
+[package]
+name = "preferences"
+version = "0.1.0"
+sources = ["preferences.c"]

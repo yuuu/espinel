@@ -7,9 +7,9 @@
 # Every test is its own firmware: the test is the entry point
 # (-DESPINEL_MAIN, as `rake build PROJECT=` passes it) of a build in
 # build-test/, whose sdkconfig adds test/qemu/sdkconfig.defaults to the
-# project's. The firmware prints a line
-# before the program starts and one with its exit status after it ends
-# (CONFIG_ESPINEL_TEST_MARKERS, main/main.c); QEMU is stopped on the second.
+# project's. The firmware prints a line before the program starts and one
+# with its exit status after it ends (CONFIG_ESPINEL_TEST_MARKERS,
+# components/spinel/vms.c); QEMU is stopped on the second.
 #
 # A test passes when the program exits with status 0 and its output (stdout
 # and stderr: the UART carries both) equals the snapshot. ESP-IDF's log

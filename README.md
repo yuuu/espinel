@@ -148,6 +148,7 @@ checkout is mounted into the container. `require "<package>"` still finds
 | `hello` | plain Ruby (a class, blocks, Hashes, an exception) and `Memory.report`; also runs under QEMU |
 | `wifi_https` | joins Wi-Fi and fetches https://example.com/ with the certificate checked; copy `config.example.rb` to `config.rb` (ignored by git) and set the SSID and password first |
 | `aws_iot` | connects to AWS IoT Core over MQTT with TLS and the thing's certificate, publishes telemetry every 10 seconds and prints what arrives on `<thing>/cmd`; set Wi-Fi, the endpoint, the thing's name, certificate and key in `config.rb` (from `config.example.rb`) |
+| `tasks` | two programs at once, one on each core: `main.rb` blinks the board's LED at a steady 5 Hz while `tasks/primes.rb` counts primes flat out on the other core and reports through a `Task::Queue`; also runs under QEMU |
 | `oled` | "Spinel on ESP32" animated on a 128x64 SSD1306 OLED at 0x3C (SDA to D4, SCL to D5): a scan line draws the title, the subtitle types itself, a glint sweeps across; the driver and a 5x7 font are plain Ruby beside it |
 | `lidar` | a radar of what a YDLIDAR X2 sees, on the `oled` example's SSD1306 (same wiring): one rotation as a map seen from above with a ring per metre, the scan frequency, the point count and the nearest point; the X2's TX to D0, VCC to 5V. The packet parser is plain Ruby beside it |
 | `encoder` | counts a quadrature encoder (a geared motor's Hall encoder, a rotary knob) on the PCNT and prints the count, its change and the speed ten times a second; phase A to D4, phase B to D5 |
@@ -163,16 +164,18 @@ firmware.
 | Package | |
 |---|---|
 | `gpio` | `GPIO.new(pin, GPIO::OUT)` (or `GPIO::IN`, `GPIO::IN_OUT`), with `GPIO::PULL_UP` or `GPIO::PULL_DOWN` as a third argument (none by default); `high`, `low`, `write(0 or 1)`, `read`, `high?` |
-| `machine` | `Machine.sleep(seconds)`: waits like `Kernel#sleep`, fractions allowed, returns the seconds rounded |
+| `machine` | `Machine.sleep(seconds)`: waits like `Kernel#sleep`, fractions allowed, returns the seconds rounded; `Machine.reset` restarts the chip |
 | `i2c` | `I2C.new(unit = 0, frequency: 100_000, scl_pin:, sda_pin:)`, a controller with 7-bit addresses (the internal pull-ups are on, weak); `write(addr, *outputs)` (Integers, Arrays of them, Strings) answers the bytes written, `read(addr, bytes, *outputs)` writes the outputs and reads after a repeated start, `scan` lists the addresses that ACK. A NACK or a timeout raises `IOError` |
 | `mbedtls` | Mbed TLS, as in PicoRuby: `MbedTLS::Digest.new(:sha1 or :sha256)`, `MbedTLS::HMAC.new(key, "sha256")`, `MbedTLS::CMAC.new(key, "aes")`, `MbedTLS::Cipher.new("AES-128-CBC")` (and the 192/256-bit CBC and GCM suites, `Cipher.ciphers`), `MbedTLS::PKey::RSA` and `MbedTLS::PKey::EC` (`new(pem)`, `generate`, `sign(digest, data)`, `verify(digest, signature, data)`, `public_key`, `to_pem`). Results are binary Strings, as CRuby's OpenSSL gives; `free` does nothing, the GC frees everything |
 | `memory` | `Memory.heap(region = :all)` (`:internal`, `:spiram`), `Memory.stack` (the Ruby task's: used here, peak, where `SystemStackError` comes) and `Memory.gc` (Spinel's counted bytes, next collection, collections) as Hashes of bytes; `Memory.report` prints them as three lines with bars, `Memory.summary` as one |
 | `net/mqtt` | An MQTT 3.1.1 client, as in PicoRuby: `Net::MQTT::Client.new(host, port = 1883, client_id:, keep_alive: 60, clean_session: true, username:, password:, ssl: false, ssl_context:, will_topic:, will_payload:, will_qos:, will_retain:)` (or `Client.connect(...)` with a block); `connect`, `publish(topic, payload, retain: false, qos: 0)`, `subscribe(*topics, qos: 0)`, `unsubscribe(*topics)`, `receive(timeout: nil)` (`[topic, payload]`, or nil when the time ran out), `ping`, `disconnect`, `connected?`. QoS 0 and 1. A refused CONNECT raises `Net::MQTT::ConnectionError` |
 | `network` | `Network::WiFi`, as in PicoRuby: `init(country = nil)`, `connect_timeout(ssid, password, auth, seconds = 60)` with `Network::WiFi::Auth::OPEN`, `WPA_TKIP_PSK`, `WPA2_AES_PSK`, `WPA2_MIXED_PSK` or `WPA3_PSK` (the weakest security accepted), `disconnect`, `link_connected?`, `tcpip_link_status(_name)`, `ipv4_address`, `ipv4_netmask`, `ipv4_gateway`, `dhcp_supplied?`. `Network::Ethernet.connect_timeout(seconds = 60)` and the same address readers, for QEMU |
+| `preferences` | `Preferences.new(namespace)`: small Strings kept in the flash across resets and power cuts, as Arduino's Preferences keeps them (in ESP-IDF's NVS partition). `store[key]` (nil when there is none), `store[key] = value` (committed at once), `store.delete(key)`. Names of at most 15 characters, values of up to 1023 bytes |
 | `pulse_counter` | `PulseCounter.new(pin_a, pin_b, glitch_ns: 1000, pull_up: true)`, a quadrature encoder counted at x4 on the PCNT peripheral, as in PicoRuby (picoruby-pulse_counter); `count` (signed, past the 16-bit hardware counter), `clear`. Pulses shorter than `glitch_ns` are ignored (0 turns the filter off). One PCNT unit per counter (4 on the ESP32-S3; none on the ESP32-C2 and -C3, where the setup raises) |
 | `pwm` | `PWM.new(pin, frequency:, duty: 50)` on the LEDC peripheral (without `frequency:` the pin is taken but not started); `frequency(hz)` (0 stops it, low), `period_us(us)`, `duty(percent)`, `pulse_width_us(us)`. One LEDC channel per PWM (8 on the ESP32-S3), at up to four frequencies at once |
 | `spi` | `SPI.new(unit = 2, frequency: 1_000_000, mode: 0, first_bit: SPI::MSB_FIRST, sck_pin:, copi_pin:, cipo_pin:, cs_pin:)`, a controller on SPI2 or SPI3; `cs_pin:` (optional) is driven low for each call. `write(*outputs)` (Integers, Arrays of them, Strings), `read(bytes)` (sends zeros), `transfer(outputs, additional_read_bytes = 0)` answers the bytes clocked in, `setmode(...)` |
 | `ssl_socket` | TLS clients, as in PicoRuby: `SSLSocket.open(host, port, ctx = SSLContext.new)`, or `SSLSocket.new(tcp_socket, ctx)` with `hostname=` and `connect`; `write`, `puts`, `print`, `gets`, `read`, `readpartial`, `eof?`, `close` (`sync_close` also closes the TCP socket, by default), `timeout=`, `cipher`, `ssl_version`, `verify_result`. `SSLContext`: `verify_mode=` (`VERIFY_PEER`, the default, or `VERIFY_NONE`), `set_ca_pem`, `set_cert_pem`, `set_key_pem` |
+| `task` | `Task.new(:name, core: nil, priority: 5, stack_size: 32 * 1024)` starts `tasks/<name>.rb` on a FreeRTOS task of its own (see Tasks); `join(timeout = nil)`, `value` (its exit status), `alive?`; `Task.current`, `Task.core`, `Task.list`. `Task::Queue.new(:name, capacity = 8)` opens a named queue of Strings shared by every program: `push(str, timeout: nil)`, `pop(timeout: nil)` (nil when the time ran out), `size`, `empty?` |
 | `uart` | `UART.new(unit, baudrate: 9600, txd_pin:, rxd_pin:)` (also `data_bits:`, `stop_bits:`, `parity: UART::EVEN or UART::ODD`, `flow_control: UART::RTSCTS` with `rts_pin:`, `cts_pin:`); `write(string)`, `puts`, `read(bytes)` and `gets` (both wait), `bytes_available`, `can_read_line`, `flush`, `clear_rx_buffer`, `send_break(seconds)`, `setmode(...)`. Unit 0 is the console |
 
 ```ruby
@@ -233,6 +236,51 @@ encoder = PulseCounter.new(5, 6)  # A to D4, B to D5; swap them to flip the sign
 sleep 1
 puts encoder.count                # x4: 4 counts per encoder line
 ```
+
+### Tasks
+
+Every `tasks/<name>.rb` beside the entry point (`lib/tasks/`, or
+`<PROJECT>/tasks/`) is built into the firmware as a program of its own,
+which `Task.new(:name)` starts on a FreeRTOS task of its own. Each program
+is linked with its own copy of Spinel's runtime, so the programs share no
+object, no global and no collector: they run on both cores at once, and an
+exception, `exit` or `SystemStackError` in one ends that one only. They
+talk through `Task::Queue`, named queues of Strings (a message is a copy;
+send anything else as text, JSON say). `require_relative` and `require`
+work in a task as in `main.rb`.
+
+```ruby
+# main.rb
+require "task"
+
+results = Task::Queue.new(:results)
+worker = Task.new(:worker, core: 0)   # tasks/worker.rb
+puts results.pop                      # waits for the worker's first line
+worker.join
+
+# tasks/worker.rb
+require "task"
+
+Task::Queue.new(:results).push("hello from core #{Task.core}")
+```
+
+- A program runs once a boot: Spinel's state is not reset, so a second
+  `Task.new` of the same name raises `ArgumentError`.
+- Each program costs its stack (32 KB unless `stack_size:` says otherwise)
+  and about 5 KB more, out of about 300 KB. When it ends, its objects are
+  freed, but what its globals and constants hold stays.
+- A stack is one block of the heap. Start the programs early: once the
+  others have churned objects, the heap can have room enough in all and no
+  block that large, and `Task.new` raises `NoMemoryError`.
+- Each program's collector sees only its own objects, and the heap is
+  shared. An allocation that fails asks every program to collect at its
+  next allocation and tries again for a second before the program ends
+  out of memory; a program waiting in `pop` or `sleep` collects only when
+  it next allocates.
+- The peripherals are the firmware's: two programs that both set up the
+  same pin, bus or the network get in each other's way, as two tasks in C
+  would.
+- `rake c TASK=<name>` prints the C of `tasks/<name>.rb`.
 
 ### Networking
 

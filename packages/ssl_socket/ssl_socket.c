@@ -2,16 +2,20 @@
    ssl_socket.rb.
 
    A session is an Mbed TLS context and its configuration, certificates and
-   key, kept in a slot of a small table: Ruby holds the slot number, and
-   close frees the slot (the session buffers are about 20 KB, so a socket
-   that is never closed keeps them, as it keeps its descriptor). With no CA
-   given, the peer is verified against ESP-IDF's certificate bundle
+   key, kept in an IO::Buffer the SSLSocket owns (espinel_ssl_session_size
+   bytes; it never moves, so the contexts may point into it). What Mbed TLS
+   allocates for it (the record buffers, about 20 KB) is freed by close, or
+   by espinel_ssl_free when the program ends with the socket still open
+   (ssl_socket.rb's at_exit). Nothing is kept here between calls but in
+   that buffer, so every program that calls it at once has its own. With no
+   CA given, the peer is verified against ESP-IDF's certificate bundle
    (CONFIG_MBEDTLS_CERTIFICATE_BUNDLE), which lives in flash.
 
    The records go through the socket's descriptor with send and recv; a
    descriptor in non-blocking mode (Spinel's sockets can be) is waited on
    with select. Calls answer a count, or a negative error: Mbed TLS's own,
-   or SSL_ERR_TIMEOUT when timeout_ms (-1 for none) runs out. */
+   or SSL_ERR_TIMEOUT when timeout_ms (-1 for none) runs out; the session's
+   message tells why. */
 #include <errno.h>
 #include <stdbool.h>
 #include <stdio.h>
@@ -29,42 +33,39 @@
 #include "mbedtls/ssl.h"
 #include "mbedtls/x509_crt.h"
 
-/* the byte count of a :binstr return (Spinel's sp_alloc.h) */
-extern int sp_ffi_bin_len;
-
 #define SSL_ERR_TIMEOUT (-0x10101)
 #define SSL_ERR_HANDLE  (-0x10102)
 #define SSL_ERR_NO_MEM  (-0x10103)
-#define SSL_SESSIONS    4
+#define SSL_ERR_STATE   (-0x10104)
 
 typedef struct {
+  bool open;         /* between a handshake and close: the contexts hold memory */
   int fd;
   int64_t deadline;  /* of the call under way; 0 for none */
+  char message[256]; /* why the last call failed */
   mbedtls_ssl_context ssl;
   mbedtls_ssl_config conf;
   mbedtls_x509_crt ca, own;
   mbedtls_pk_context key;
 } session_t;
 
-static session_t *sessions[SSL_SESSIONS];
-static char message[256];
+int espinel_ssl_session_size(void) { return sizeof(session_t); }
 
-/* why the last call failed */
-const char *espinel_ssl_message(void) { return message; }
+/* why the session's last call failed */
+const char *espinel_ssl_message(session_t *s) { return s->message; }
 
-static int fail(int err, const char *what) {
+static int fail(session_t *s, int err, const char *what) {
   char text[128];
   if (err == SSL_ERR_TIMEOUT) snprintf(text, sizeof text, "timed out");
   else if (err == SSL_ERR_HANDLE) snprintf(text, sizeof text, "closed");
   else if (err == SSL_ERR_NO_MEM) snprintf(text, sizeof text, "out of memory");
+  else if (err == SSL_ERR_STATE) snprintf(text, sizeof text, "already connected");
   else mbedtls_strerror(err, text, sizeof text);
-  snprintf(message, sizeof message, "%s: %s", what, text);
+  snprintf(s->message, sizeof s->message, "%s: %s", what, text);
   return err;
 }
 
 int espinel_ssl_timed_out(int err) { return err == SSL_ERR_TIMEOUT; }
-
-static session_t *session(int h) { return h >= 0 && h < SSL_SESSIONS ? sessions[h] : NULL; }
 
 /* ---- the descriptor ---- */
 
@@ -128,13 +129,14 @@ static void set_deadline(session_t *s, int timeout_ms) {
 
 /* ---- sessions ---- */
 
+/* What Mbed TLS holds for s; s itself is the caller's memory */
 static void session_free(session_t *s) {
   mbedtls_ssl_free(&s->ssl);
   mbedtls_ssl_config_free(&s->conf);
   mbedtls_x509_crt_free(&s->ca);
   mbedtls_x509_crt_free(&s->own);
   mbedtls_pk_free(&s->key);
-  free(s);
+  s->open = false;
 }
 
 /* PEM as Mbed TLS takes it: with its terminating NUL counted */
@@ -163,30 +165,25 @@ static int parse_key(mbedtls_pk_context *key, const char *pem, size_t n) {
 static void verify_message(session_t *s) {
   uint32_t flags = mbedtls_ssl_get_verify_result(&s->ssl);
   if (flags == 0 || flags == (uint32_t)-1) return;
-  size_t len = strlen(message);
+  size_t len = strlen(s->message);
   char info[160];
   mbedtls_x509_crt_verify_info(info, sizeof info, "", flags);
   for (char *p = info; *p; p++)
     if (*p == '\n') *p = *(p + 1) ? ';' : '\0';
-  snprintf(message + len, sizeof message - len, " (%s)", info);
+  snprintf(s->message + len, sizeof s->message - len, " (%s)", info);
 }
 
-/* Handshakes over the connected socket fd. host names the server for SNI
-   and the certificate check (NULL for neither); ca (PEM, empty for the
-   bundle), cert and key (empty for none) are the context's. Answers the
-   session's number. */
-int espinel_ssl_connect(int fd, const char *host, int verify, const char *ca, size_t ca_n, const char *cert,
-                        size_t cert_n, const char *key, size_t key_n, int timeout_ms) {
-  int h;
-  for (h = 0; h < SSL_SESSIONS && sessions[h]; h++) {}
-  if (h == SSL_SESSIONS) {
-    snprintf(message, sizeof message, "SSL: no free session (%d are open)", SSL_SESSIONS);
-    return SSL_ERR_NO_MEM;
-  }
+/* Handshakes s (espinel_ssl_session_size bytes) over the connected socket
+   fd. host names the server for SNI and the certificate check (NULL for
+   neither); ca (PEM, empty for the bundle), cert and key (empty for none)
+   are the context's. Answers 0, s open. */
+int espinel_ssl_connect(session_t *s, int fd, const char *host, int verify, const char *ca, size_t ca_n,
+                        const char *cert, size_t cert_n, const char *key, size_t key_n, int timeout_ms) {
+  if (s->open) return fail(s, SSL_ERR_STATE, "SSL");
   /* the bundle logs every verdict; the exception carries the refusals */
   esp_log_level_set("esp-x509-crt-bundle", ESP_LOG_NONE);
-  session_t *s = calloc(1, sizeof *s);
-  if (!s) return fail(SSL_ERR_NO_MEM, "SSL");
+  memset(s, 0, sizeof *s);
+  s->open = true;
   s->fd = fd;
   mbedtls_ssl_init(&s->ssl);
   mbedtls_ssl_config_init(&s->conf);
@@ -231,28 +228,26 @@ int espinel_ssl_connect(int fd, const char *host, int verify, const char *ca, si
     while ((rc = mbedtls_ssl_handshake(&s->ssl)) == MBEDTLS_ERR_SSL_WANT_READ || rc == MBEDTLS_ERR_SSL_WANT_WRITE) {}
   }
   if (rc) {
-    fail(rc, what);
+    fail(s, rc, what);
     /* the bundle's callback refuses a chain without saying why */
     if (rc == MBEDTLS_ERR_X509_FATAL_ERROR && verify && ca_n == 0)
-      snprintf(message, sizeof message,
+      snprintf(s->message, sizeof s->message,
                "SSL handshake: the server's certificate is not signed by a CA in ESP-IDF's bundle");
     else verify_message(s);
     session_free(s);
     return rc;
   }
-  sessions[h] = s;
-  return h;
+  return 0;
 }
 
-int espinel_ssl_write(int h, const unsigned char *data, size_t n, int timeout_ms) {
-  session_t *s = session(h);
-  if (!s) return fail(SSL_ERR_HANDLE, "SSL write");
+int espinel_ssl_write(session_t *s, const unsigned char *data, size_t n, int timeout_ms) {
+  if (!s->open) return fail(s, SSL_ERR_HANDLE, "SSL write");
   set_deadline(s, timeout_ms);
   size_t done = 0;
   while (done < n) {
     int rc = mbedtls_ssl_write(&s->ssl, data + done, n - done);
     if (rc == MBEDTLS_ERR_SSL_WANT_READ || rc == MBEDTLS_ERR_SSL_WANT_WRITE) continue;
-    if (rc < 0) return fail(rc, "SSL write");
+    if (rc < 0) return fail(s, rc, "SSL write");
     done += rc;
   }
   return (int)done;
@@ -260,73 +255,47 @@ int espinel_ssl_write(int h, const unsigned char *data, size_t n, int timeout_ms
 
 /* ---- reading ---- */
 
-static unsigned char *in;
-static size_t in_cap, in_len;
-
-const char *espinel_ssl_out(void) {
-  sp_ffi_bin_len = (int)in_len;
-  return in ? (const char *)in : "";
-}
-
-/* Up to max bytes, waiting for the first; 0 at the end (the peer's
-   close_notify, or the connection closed) */
-int espinel_ssl_read(int h, size_t max, int timeout_ms) {
-  session_t *s = session(h);
-  if (!s) return fail(SSL_ERR_HANDLE, "SSL read");
-  if (max == 0) {
-    in_len = 0;
-    return 0;
-  }
-  if (max > in_cap) {
-    unsigned char *p = realloc(in, max);
-    if (!p) return fail(SSL_ERR_NO_MEM, "SSL read");
-    in = p;
-    in_cap = max;
-  }
+/* Up to max bytes into buf, waiting for the first; 0 at the end (the
+   peer's close_notify, or the connection closed) */
+int espinel_ssl_read(session_t *s, unsigned char *buf, size_t max, int timeout_ms) {
+  if (!s->open) return fail(s, SSL_ERR_HANDLE, "SSL read");
+  if (max == 0) return 0;
   set_deadline(s, timeout_ms);
   for (;;) {
-    int rc = mbedtls_ssl_read(&s->ssl, in, max);
+    int rc = mbedtls_ssl_read(&s->ssl, buf, max);
     if (rc == MBEDTLS_ERR_SSL_WANT_READ || rc == MBEDTLS_ERR_SSL_WANT_WRITE) continue;
 #ifdef MBEDTLS_ERR_SSL_RECEIVED_NEW_SESSION_TICKET
     if (rc == MBEDTLS_ERR_SSL_RECEIVED_NEW_SESSION_TICKET) continue;
 #endif
     if (rc == MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY || rc == MBEDTLS_ERR_NET_CONN_RESET) rc = 0;
-    if (rc < 0) return fail(rc, "SSL read");
-    in_len = rc;
+    if (rc < 0) return fail(s, rc, "SSL read");
     return rc;
   }
 }
 
 /* decrypted bytes waiting, readable without the socket */
-int espinel_ssl_pending(int h) {
-  session_t *s = session(h);
-  return s ? (int)mbedtls_ssl_get_bytes_avail(&s->ssl) : 0;
-}
+int espinel_ssl_pending(session_t *s) { return s->open ? (int)mbedtls_ssl_get_bytes_avail(&s->ssl) : 0; }
 
 /* Mbed TLS's verification flags for the peer's certificate (0: verified) */
-int espinel_ssl_verify_result(int h) {
-  session_t *s = session(h);
-  return s ? (int)mbedtls_ssl_get_verify_result(&s->ssl) : -1;
-}
+int espinel_ssl_verify_result(session_t *s) { return s->open ? (int)mbedtls_ssl_get_verify_result(&s->ssl) : -1; }
 
-const char *espinel_ssl_version(int h) {
-  session_t *s = session(h);
-  return s ? mbedtls_ssl_get_version(&s->ssl) : "";
-}
+const char *espinel_ssl_version(session_t *s) { return s->open ? mbedtls_ssl_get_version(&s->ssl) : ""; }
 
-const char *espinel_ssl_cipher(int h) {
-  session_t *s = session(h);
-  return s ? mbedtls_ssl_get_ciphersuite(&s->ssl) : "";
-}
+const char *espinel_ssl_cipher(session_t *s) { return s->open ? mbedtls_ssl_get_ciphersuite(&s->ssl) : ""; }
 
 /* Sends close_notify (without waiting long for it to go) and frees the
    session; the socket is the caller's to close. */
-int espinel_ssl_close(int h) {
-  session_t *s = session(h);
-  if (!s) return 0;
+int espinel_ssl_close(session_t *s) {
+  if (!s->open) return 0;
   set_deadline(s, 1000);
   mbedtls_ssl_close_notify(&s->ssl);
-  sessions[h] = NULL;
   session_free(s);
+  return 0;
+}
+
+/* Frees the session without a word to the peer: the program is ending,
+   and the descriptor may already be closed, or another socket's. */
+int espinel_ssl_free(session_t *s) {
+  if (s->open) session_free(s);
   return 0;
 }

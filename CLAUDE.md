@@ -44,6 +44,8 @@ kept in a separate work log, not in this repository.
   puts `spinel` on `PATH`.
 - `lib/main.rb`: the Ruby entry point by default. Other files in `lib/` are
   reached with `require_relative`, which Spinel resolves at compile time.
+  `tasks/<name>.rb` beside the entry point are programs of their own,
+  started by `Task.new(:name)` (`packages/task`).
 - `examples/<name>/main.rb`: published programs for the XIAO ESP32S3. List
   each in README.md.
 - `PROJECT=<dir>` (any directory with a `main.rb`, `examples/<name>` or
@@ -59,6 +61,23 @@ kept in a separate work log, not in this repository.
   must list the ESP-IDF components they use. Keep ESP-IDF enums and macros
   on the C side behind plain `int`/`double` functions instead of copying
   values into Ruby.
+  A package's C is linked once for the whole firmware, and every VM
+  calls the same copy, so it never names Spinel's globals (a VM's are
+  local to it; a reference shows up as undefined at the final link). A
+  static would be shared by every VM at once. What a package keeps
+  between calls belongs, where it can, to the Ruby object: an `IO::Buffer`
+  it owns, passed as a `:ptr` (the GC frees it with the object), and
+  `at_exit` for what C allocates behind it (a VM runs its own handlers).
+  Not `ObjectSpace.define_finalizer`: with one, Spinel checks for
+  finalizers in every method and loop of the program and links its
+  generic callables, about 95 KB of flash (MQTT over TLS no longer fit
+  1.5 MB). Bytes go back the same way, written to a buffer Ruby passes
+  and read with `get_string` (BINARY), so `mbedtls` and `ssl_socket` need
+  nothing of the VMs. Otherwise it reaches the calling program's VM
+  through the spinel component's `espinel_vm.h`: `espinel_ffi_bin_len(n)` for a
+  `:binstr` return's length, `espinel_vm_current()` for the VM's GC
+  figures and stack, and `espinel_vm_local(key, size, fini)` for what it
+  keeps for one program between calls, freed when the program ends.
   Peripheral packages follow the mruby / mruby/c peripheral interface guide
   (github.com/mruby/microcontroller-peripheral-interface-guide): its class
   names, methods and keyword parameters. An `esp_err_t` other than `ESP_OK`
@@ -87,20 +106,58 @@ kept in a separate work log, not in this repository.
   `test/qemu/<name>.rb.expected` (`REGEN=1` writes it; review every change
   by hand). The test build lives in `build-test/` with its own `sdkconfig`
   (`test/qemu/sdkconfig.defaults` added), whose
-  `CONFIG_ESPINEL_TEST_MARKERS` makes `main.c` print
-  `=== espinel test begin ===` before the program and
-  `=== espinel test end, status <n>` after it; the output between them,
+  `CONFIG_ESPINEL_TEST_MARKERS` makes `components/spinel/vms.c` print
+  `=== espinel test begin ===` before the main program and
+  `=== espinel test end, status <n>` after it (a task's output comes
+  between them only while the main program runs); the output between them,
   less ESP-IDF's log lines, is what is compared, and QEMU is stopped on the
   second marker, a panic or a reboot. CI: the `qemu` job of
   `.github/workflows/ci.yml`. `rake test` runs `test:host`, then
   `test:qemu`; it refuses `TESTS`, which the two read differently.
-- `main/`: compiles the entry point (`ESPINEL_MAIN`) to C at build time
-  (`spinel -I packages ... -c --cc=<target gcc>`). The generated `main` is renamed with
-  `-Dmain=spinel_main`, and `main.c` calls it from a FreeRTOS task with a
-  32 KB stack (the main task's 3.5 KB is too small).
-- `components/spinel/`: Spinel's runtime (`RT_MEMBERS` and `RE_SRC` of
-  Spinel's Makefile, which the list in `CMakeLists.txt` must mirror),
-  compiled from `$SPINEL_DIR/lib` as it is.
+- `main/`: the application. It compiles every program, the entry point
+  (`ESPINEL_MAIN`) and each `tasks/<name>.rb` beside it, to C at build
+  time (`spinel -I packages ... -c --cc=<target gcc>`), and links each
+  into a VM (`espinel_add_vm`): one relocatable object (`gcc -r`) of its
+  generated C, the spinel component's `vm/` (`espinel_vm_entry`, whole,
+  and the members of `espinel_vm_support` it needs) and the members of
+  `espinel_rt` it needs, with every symbol made local but
+  `espinel_vm_<name>_run` (`objcopy --keep-global-symbol`). So each VM has
+  its own copy of Spinel's globals and runs on its own FreeRTOS task at
+  once with the others. The generated `main` is renamed with
+  `-Dmain=spinel_main`. It also generates the table of VMs
+  (`vm_table.c`). `main.c` only sets the console up and starts "main"
+  through the spinel component with a 32 KB stack (the main task's 3.5 KB
+  is too small); the others start from Ruby (`Task.new`).
+- `components/spinel/`: Spinel on ESP-IDF, the runtime and the VMs. Its C
+  is linked one of two ways:
+  - Once for the whole firmware, the component itself: `port/`, and
+    `vms.c`, the table of VMs and the FreeRTOS tasks they run on
+    (`include/espinel_vm.h`: the packages' C reaches the calling
+    program's VM through it, and `task.rb` starts and waits for VMs with
+    it). Such code must keep no state of one Ruby program's in a static:
+    two VMs call it at once. The packages keep it in memory the Ruby
+    object owns, or with `espinel_vm_local`; `nanosleep` keeps its timer
+    and semaphore in `__thread`.
+  - Into each VM's object (never in the component's `SRCS`, where they
+    would take `malloc` and `exit` over for the whole firmware): Spinel's
+    runtime (`RT_MEMBERS` and `RE_SRC` of Spinel's Makefile, which the
+    list in `CMakeLists.txt` must mirror), compiled from `$SPINEL_DIR/lib`
+    as it is into the archive `espinel_rt`, with `port/sp_esp_gc.c`; and
+    `vm/`. `vm/vm_exit.c` takes `atexit`, `exit` and `_exit` over for the
+    VM (a VM's exit runs its own handlers and returns from its run
+    function), `vm/vm_alloc.c` `malloc`/`calloc`/`realloc`, which on
+    failure ask every VM to collect at its next allocation
+    (`espinel_task_pressure` lowers their `sp_gc_threshold`) and try again
+    for a second. `vm/vm_entry.c` is the run function: it fills in the
+    VM's `espinel_vm`, seeds `Kernel#rand`, sets the GC's budget and the
+    stack check up, runs the program, and after it drops the roots and
+    collects until a full cycle has run, freeing the program's objects.
+    `vm/vm.h` is what they share. These three are `espinel_vm_entry`, an
+    INTERFACE library whose sources each VM compiles with its own
+    `ESPINEL_VM_RUN`; `espinel_vm_support` is `vm/stack_check.c` and
+    Spinel's own packages' C, which call the runtime.
+  - `Kconfig`: `CONFIG_ESPINEL_STACK_CHECK` and
+    `CONFIG_ESPINEL_TEST_MARKERS`.
   - `port/*.h`, `port/sys/*.h`: headers found before the toolchain's. They
     either stand in for a missing header (`sys/mman.h`, `poll.h`,
     `ucontext.h`) or `#include_next` the real one and add what the C
@@ -137,15 +194,14 @@ The model for all of this is Spinel's own wasm32-wasi port
 - Spinel catches a C stack overflow with SIGSEGV on a guard page; there is
   neither here. With `CONFIG_ESPINEL_STACK_CHECK` (on by default) the
   generated C is built with `-finstrument-functions`, and
-  `main/stack_check.c` raises `SystemStackError` 6 KB short of the Ruby
+  `components/spinel/vm/stack_check.c` raises `SystemStackError` 6 KB short of the Ruby
   task's stack end. Without it a deep recursion silently overwrites the
   heap. The check makes method calls slower.
 - The C library is picolibc, ESP-IDF's default since v6.0
   (`CONFIG_LIBC_NEWLIB` still builds: `port/` keeps both behind
   `#if`). Its `fflush(NULL)` dereferences the NULL, so the spinel
   component links with `--wrap=fflush` and `sp_esp.c` flushes stdout and
-  stderr for it (a File never closed loses its buffer at exit); `exit` in
-  `main.c` runs the `atexit` handlers through `__libc_fini_array`, and
+  stderr for it (a File never closed loses its buffer at exit), and
   `__freadahead` reads a `struct __file_bufio`. `signal` is picolibc's (it
   shares an object with `raise`). termios (`IO#raw`, `IO#noecho`) needs
   `CONFIG_VFS_SUPPORT_TERMIOS`, off by default since v6.0.
@@ -169,22 +225,28 @@ The model for all of this is Spinel's own wasm32-wasi port
   refusing a block are Spinel's, on any host.
 - `packages/mbedtls/`: ESP-IDF v6 carries Mbed TLS 4, which drops the old
   primitives (`mbedtls_sha256_*`, `mbedtls_aes_*`, `mbedtls_gcm_*`, RNG
-  callbacks) for PSA Crypto. Nothing finalizes an ffi `:ptr`, so no context
-  lives in memory of its own, and a PSA multipart operation cannot outlive
-  a call (ESP's PSA drivers `malloc` theirs). Digest/HMAC/CMAC/Cipher keep
-  their state in an `IO::Buffer` the Ruby object owns: SHA-1/SHA-256 on the
+  callbacks) for PSA Crypto. No context lives in memory of its own, and a
+  PSA multipart operation cannot outlive a call (ESP's PSA drivers
+  `malloc` theirs, which nothing would free). Digest/HMAC/CMAC/Cipher keep
+  their state, and the buffer their results are written to, in
+  `IO::Buffer`s the Ruby object owns: SHA-1/SHA-256 on the
   SHA peripheral through `sha/sha_core.h` (the state saved between calls,
   as ESP's PSA driver does), AES and GCM through `aes/esp_aes.h` and
   `aes/esp_aes_gcm.h` (plain structs); HMAC and CMAC are built on those. A
   key is kept as its PEM and parsed by every call; a generated key is made
   with `psa_generate_key`, copied into a `mbedtls_pk_context` and
-  destroyed in the same call. Spinel's `Base64.decode64` answers UTF-8 where CRuby's
+  destroyed in the same call. Whether a PEM is a private key's is read
+  from the armor Mbed TLS writes. Spinel's `Base64.decode64` answers UTF-8 where CRuby's
   answers ASCII-8BIT, so its result compares unequal to the binary Strings
   the package returns until `.b`.
-- `packages/ssl_socket/`: TLS sessions live in a C table of four, freed
-  by `close` only. They run over the TCPSocket's descriptor with
-  `send`/`recv`, waiting with `select` (Spinel's sockets are blocking; a
-  deadline is waited on before each call). With no CA the config is
+- `packages/ssl_socket/`: a TLS session lives in an `IO::Buffer` the
+  SSLSocket owns (the contexts point into it; it is never resized). What
+  Mbed TLS allocates for it (about 20 KB) is freed by `close`, or when the
+  program ends (an `at_exit` over `ESPSSL::OPEN`, which only frees: the
+  descriptor may be closed by then, or another socket's). Sessions run over the
+  TCPSocket's descriptor with `send`/`recv`, waiting with `select`
+  (Spinel's sockets are blocking; a deadline is waited on before each
+  call). With no CA the config is
   attached to ESP-IDF's certificate bundle; its verify callback refuses a
   chain with `MBEDTLS_ERR_X509_FATAL_ERROR` and no flags, hence the
   message `ssl_socket.c` substitutes. `HAVE_TIME_DATE` is off, so dates
@@ -211,11 +273,11 @@ The model for all of this is Spinel's own wasm32-wasi port
   the host. A server on the host (a broker started with
   `docker run -p 1883:1883 eclipse-mosquitto`, say) is reached at the
   Docker bridge's gateway, 172.17.0.1 by default.
-- `packages/memory/` reads the Ruby task's stack size from `main.c`
-  (`espinel_ruby_stack_size`) and the `SystemStackError` limit from
-  `stack_check.c`, and Spinel's `sp_gc_bytes`, `sp_gc_threshold` and
-  `sp_gc_stat_*` directly. At the top level the program already uses about
-  5 KB of stack, and `p`/`inspect` briefly take 4 KB more (`sp_sprintf`).
+- `packages/memory/` reads the calling VM's stack size, its
+  `SystemStackError` limit (`vm/stack_check.c`) and Spinel's `sp_gc_bytes`,
+  `sp_gc_threshold` and `sp_gc_stat_*` through `espinel_vm_current()`.
+  At the top level the program already uses about 5 KB of stack, and
+  `p`/`inspect` briefly take 4 KB more (`sp_sprintf`).
   `GC.start` runs an ordinary cycle, which sweeps the old generation only
   every eighth time: what survived a collection and died since can stay.
 - XIAO ESP32S3 pins: D0-D5 are GPIO1-6, D6/D7 GPIO43/44 (UART0, the
@@ -233,15 +295,22 @@ The model for all of this is Spinel's own wasm32-wasi port
   side is tested on the host instead (`test/host/spi_test.rb`).
 - LEDC (the `pwm` package) sets up without an error under QEMU, so the
   timer and channel bookkeeping can be checked there, but not the output.
-- ESP-IDF's `_exit` is `abort()`, a panic and a reboot. `main.c` defines
-  `exit()` to run the `atexit` handlers, flush, and return to the Ruby
-  task, so `exit`, `exit!`, `abort` and an uncaught exception end with
-  `spinel_main returned <status>` and the chip idles. The program is not
-  run again: Spinel's state is not reset.
-- Memory: about 320 KB of free heap with internal RAM only. Spinel's GC
-  thresholds (256 KB each for objects and strings) are sized for a desktop
-  (`port/sp_esp_gc.c` caps them by the free heap). An object whose
-  `malloc` fails runs a full collection and tries once more; any other
+- ESP-IDF's `_exit` is `abort()`, a panic and a reboot. Each VM's
+  `vm_exit.c` defines `exit()` and `_exit()` to run its `atexit` handlers
+  (not for `_exit`), flush, and return from the VM's run function, so
+  `exit`, `exit!`, `abort` and an uncaught exception end with `spinel_main
+  returned <status>` (`[<name>] spinel_main returned ...` for a task) and
+  the other VMs go on. A VM is not run again: Spinel's state is not reset.
+- Memory: about 320 KB of free heap with internal RAM only. A VM costs
+  its stack plus about 5 KB; about 8 KB stays after it ends. Spinel's
+  objects are large here (500 short Strings in an Array take about 70 KB),
+  so two VMs that both churn can still run out together (two that each
+  keep 300 SHA-256 hex digests do). A VM's stack is one heap block: after
+  churn the heap can hold the room in pieces only, so programs start
+  their tasks first. Spinel's GC thresholds (256 KB each for objects and
+  strings) are sized for a desktop (`port/sp_esp_gc.c` caps them by the
+  free heap, shared out among the VMs running). An object whose `malloc`
+  fails runs a full collection of its VM and tries once more; any other
   failed `malloc`/`realloc` (an Array's or a Hash's storage, say) ends the
   program (`sp_oom_die`) without collecting. Objects made by top-level
   code are not reclaimed by `GC.start` (on any host); work done inside
@@ -265,4 +334,7 @@ The model for all of this is Spinel's own wasm32-wasi port
 - `rake qemu` prints from the ROM banner on, dropping the image's ESP-IDF
   activation output; `rake exec CMD='timeout 15 idf.py qemu </dev/null'`
   shows everything. `idf.py qemu monitor` needs a TTY.
-- To inspect what Spinel generates, use `rake c`.
+- To inspect what Spinel generates, use `rake c` (`TASK=<name>` for a
+  task's program).
+- QEMU runs both cores of the ESP32-S3: an unpinned VM moves between them,
+  and `Task.new(core: 0)` pins one.
