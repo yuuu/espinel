@@ -66,11 +66,13 @@ kept in a separate work log, not in this repository.
   local to it; a reference shows up as undefined at the final link). A
   static would be shared by every VM at once. What a package keeps
   between calls belongs, where it can, to the Ruby object: an `IO::Buffer`
-  it owns, passed as a `:ptr` (the GC frees it with the object), with
-  `ObjectSpace.define_finalizer` for what C allocates behind it (the
-  callable must not hold the object itself; Spinel runs it after the
-  collection that frees the object, or when the program ends). Bytes go
-  back the same way, written to a buffer Ruby passes and read with
+  it owns, passed as a `:ptr` (the GC frees it with the object), and
+  `at_exit` for what C allocates behind it (a VM runs its own handlers).
+  Not `ObjectSpace.define_finalizer`: with one, Spinel checks for
+  finalizers in every method and loop of the program and links its
+  generic callables, about 95 KB of flash (MQTT over TLS no longer fit
+  1.5 MB). Bytes go back the same way, written to a buffer Ruby passes
+  and read with
   `get_string` (BINARY), so `mbedtls` and `ssl_socket` need nothing of
   `task`. Otherwise it reaches the calling program's VM through
   `packages/task/espinel_task.h`: `espinel_ffi_bin_len(n)` for a
@@ -224,9 +226,9 @@ The model for all of this is Spinel's own wasm32-wasi port
   the package returns until `.b`.
 - `packages/ssl_socket/`: a TLS session lives in an `IO::Buffer` the
   SSLSocket owns (the contexts point into it; it is never resized). What
-  Mbed TLS allocates for it (about 20 KB) is freed by `close`, or by the
-  socket's finalizer, which only frees: by then the descriptor may be
-  closed, or another socket's. Sessions run over the
+  Mbed TLS allocates for it (about 20 KB) is freed by `close`, or when the
+  program ends (an `at_exit` over `ESPSSL::OPEN`, which only frees: the
+  descriptor may be closed by then, or another socket's). Sessions run over the
   TCPSocket's descriptor with `send`/`recv`, waiting with `select`
   (Spinel's sockets are blocking; a deadline is waited on before each
   call). With no CA the config is

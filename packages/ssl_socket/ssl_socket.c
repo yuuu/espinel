@@ -5,10 +5,10 @@
    key, kept in an IO::Buffer the SSLSocket owns (espinel_ssl_session_size
    bytes; it never moves, so the contexts may point into it). What Mbed TLS
    allocates for it (the record buffers, about 20 KB) is freed by close, or
-   by espinel_ssl_free, which the socket's finalizer calls once the GC finds
-   it unreachable. Nothing is kept here between calls but in that buffer,
-   so every program that calls it at once has its own. With no CA given,
-   the peer is verified against ESP-IDF's certificate bundle
+   by espinel_ssl_free when the program ends with the socket still open
+   (ssl_socket.rb's at_exit). Nothing is kept here between calls but in
+   that buffer, so every program that calls it at once has its own. With no
+   CA given, the peer is verified against ESP-IDF's certificate bundle
    (CONFIG_MBEDTLS_CERTIFICATE_BUNDLE), which lives in flash.
 
    The records go through the socket's descriptor with send and recv; a
@@ -293,9 +293,8 @@ int espinel_ssl_close(session_t *s) {
   return 0;
 }
 
-/* Frees the session without a word to the peer: the socket's finalizer
-   calls it, when the descriptor may already be closed, or another
-   socket's. */
+/* Frees the session without a word to the peer: the program is ending,
+   and the descriptor may already be closed, or another socket's. */
 int espinel_ssl_free(session_t *s) {
   if (s->open) session_free(s);
   return 0;

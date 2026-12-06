@@ -14,7 +14,10 @@
 #
 # The session lives in an IO::Buffer the socket owns. Close a socket when
 # done: the session's records take about 20 KB, which otherwise stay until
-# the GC finds the socket unreachable and its finalizer frees them.
+# the program ends. They are not freed by the GC: a finalizer
+# (ObjectSpace.define_finalizer) makes Spinel check for finalizers in every
+# method and loop of the program, about 95 KB of flash, which a program
+# with MQTT over TLS cannot spare in its 1.5 MB partition.
 require "socket"
 
 module ESPSSL
@@ -38,13 +41,18 @@ module ESPSSL
     raise SocketError, ESPSSL.espinel_ssl_message(session)
   end
 
-  # The finalizer of a socket whose session is session: frees what Mbed TLS
-  # holds for it. It holds the session alone, never the socket, which would
-  # then never be unreachable.
-  def self.finalizer(session)
-    proc { |_id| ESPSSL.espinel_ssl_free(session) }
+  # the sessions connected and not closed yet, by their socket's serial
+  # number; the at_exit below frees what the program leaves open (each
+  # program its own: a VM runs its own at_exit handlers)
+  OPEN = {}
+  @serial = 0
+
+  def self.next_serial
+    @serial += 1
   end
 end
+
+at_exit { ESPSSL::OPEN.each_value { |session| ESPSSL.espinel_ssl_free(session) } }
 
 class SSLContext
   VERIFY_NONE = 0
@@ -112,11 +120,11 @@ class SSLSocket
     @sync_close = true
     @timeout = nil
     @session = IO::Buffer.new(ESPSSL.espinel_ssl_session_size)
+    @serial = ESPSSL.next_serial
     @connected = false
     @inbuf = IO::Buffer.new(1024) # what a read gets, grown to the most asked for
     @rbuf = "".b
     @eof = false
-    ObjectSpace.define_finalizer(self, ESPSSL.finalizer(@session))
   end
 
   # the server's name, for SNI and the certificate check
@@ -135,6 +143,7 @@ class SSLSocket
                                     ctx.cert_pem, ctx.cert_pem.bytesize,
                                     ctx.key_pem, ctx.key_pem.bytesize, timeout_ms)
     ESPSSL.check(@session, rc)
+    ESPSSL::OPEN[@serial] = @session
     @connected = true
     self
   end
@@ -252,6 +261,7 @@ class SSLSocket
   def close
     if @connected
       ESPSSL.espinel_ssl_close(@session)
+      ESPSSL::OPEN.delete(@serial)
       @connected = false
     end
     @tcp_socket.close if @sync_close && !@tcp_socket.closed?
