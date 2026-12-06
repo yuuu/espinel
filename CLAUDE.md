@@ -227,7 +227,8 @@ The model for all of this is Spinel's own wasm32-wasi port
   `Socket.gethostname`). Add it to `port/sp_esp.c`.
 - Networking: sockets are Spinel's `require "socket"` (`sp_net.c`) on
   lwIP; `packages/network/` only brings an interface up (Wi-Fi with
-  PicoRuby's `Network::WiFi` interface, and QEMU's OpenCores Ethernet,
+  PicoRuby's `Network::WiFi` interface, an access point of the chip's own
+  with `Network::WiFi::AccessPoint`, and QEMU's OpenCores Ethernet,
   `CONFIG_ETH_USE_OPENETH`, which `idf.py qemu` always attaches). Under
   QEMU `esp_wifi_start` never returns (no RF to calibrate), so Wi-Fi is
   tried on a board only. On the ESP32-C3 under QEMU a program that links

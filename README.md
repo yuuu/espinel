@@ -166,6 +166,7 @@ own that live elsewhere (see Path dependencies).
 | `blink` | blinks the board's own LED (GPIO21); nothing to wire |
 | `hello` | plain Ruby (a class, blocks, Hashes, an exception) and `Memory.report`; also runs under QEMU |
 | `wifi_https` | joins Wi-Fi and fetches https://example.com/ with the certificate checked; copy `config.example.rb` to `config.rb` (ignored by git) and set the SSID and password first |
+| `wifi_ap` | makes the chip a Wi-Fi access point (`espinel-ap`, password `espinel-ap`) and echoes UDP on port 5000 to whoever joins it |
 | `aws_iot` | connects to AWS IoT Core over MQTT with TLS and the thing's certificate, publishes telemetry every 10 seconds and prints what arrives on `<thing>/cmd`; set Wi-Fi, the endpoint, the thing's name, certificate and key in `config.rb` (from `config.example.rb`) |
 | `tasks` | two programs at once, one on each core: `main.rb` blinks the board's LED at a steady 5 Hz while `tasks/primes.rb` counts primes flat out on the other core and reports through a `Task::Queue`; also runs under QEMU |
 | `oled` | "Spinel on ESP32" animated on a 128x64 SSD1306 OLED at 0x3C (SDA to D4, SCL to D5): a scan line draws the title, the subtitle types itself, a glint sweeps across; the driver and a 5x7 font are plain Ruby beside it |
@@ -188,7 +189,7 @@ firmware.
 | `mbedtls` | Mbed TLS, as in PicoRuby: `MbedTLS::Digest.new(:sha1 or :sha256)`, `MbedTLS::HMAC.new(key, "sha256")`, `MbedTLS::CMAC.new(key, "aes")`, `MbedTLS::Cipher.new("AES-128-CBC")` (and the 192/256-bit CBC and GCM suites, `Cipher.ciphers`), `MbedTLS::PKey::RSA` and `MbedTLS::PKey::EC` (`new(pem)`, `generate`, `sign(digest, data)`, `verify(digest, signature, data)`, `public_key`, `to_pem`). Results are binary Strings, as CRuby's OpenSSL gives; `free` does nothing, the GC frees everything |
 | `memory` | `Memory.heap(region = :all)` (`:internal`, `:spiram`), `Memory.stack` (the Ruby task's: used here, peak, where `SystemStackError` comes) and `Memory.gc` (Spinel's counted bytes, next collection, collections) as Hashes of bytes; `Memory.report` prints them as three lines with bars, `Memory.summary` as one |
 | `net/mqtt` | An MQTT 3.1.1 client, as in PicoRuby: `Net::MQTT::Client.new(host, port = 1883, client_id:, keep_alive: 60, clean_session: true, username:, password:, ssl: false, ssl_context:, will_topic:, will_payload:, will_qos:, will_retain:)` (or `Client.connect(...)` with a block); `connect`, `publish(topic, payload, retain: false, qos: 0)`, `subscribe(*topics, qos: 0)`, `unsubscribe(*topics)`, `receive(timeout: nil)` (`[topic, payload]`, or nil when the time ran out), `ping`, `disconnect`, `connected?`. QoS 0 and 1. A refused CONNECT raises `Net::MQTT::ConnectionError` |
-| `network` | `Network::WiFi`, as in PicoRuby: `init(country = nil)`, `connect_timeout(ssid, password, auth, seconds = 60)` with `Network::WiFi::Auth::OPEN`, `WPA_TKIP_PSK`, `WPA2_AES_PSK`, `WPA2_MIXED_PSK` or `WPA3_PSK` (the weakest security accepted), `disconnect`, `link_connected?`, `tcpip_link_status(_name)`, `ipv4_address`, `ipv4_netmask`, `ipv4_gateway`, `dhcp_supplied?`. `Network::Ethernet.connect_timeout(seconds = 60)` and the same address readers, for QEMU |
+| `network` | `Network::WiFi`, as in PicoRuby: `init(country = nil)`, `connect_timeout(ssid, password, auth, seconds = 60)` with `Network::WiFi::Auth::OPEN`, `WPA_TKIP_PSK`, `WPA2_AES_PSK`, `WPA2_MIXED_PSK` or `WPA3_PSK` (the weakest security accepted), `disconnect`, `link_connected?`, `tcpip_link_status(_name)`, `ipv4_address`, `ipv4_netmask`, `ipv4_gateway`, `dhcp_supplied?`. `Network::WiFi::AccessPoint.start(ssid, password = nil, channel: 1, max_connections: 4)` makes the chip an access point (WPA2 with a password of 8 to 63 characters, open with nil) at 192.168.4.1, handing out addresses with DHCP, alone or beside the station; `stop`, `started?`, `station_count`, `ipv4_address`, `ipv4_netmask`. `Network::Ethernet.connect_timeout(seconds = 60)` and the same address readers, for QEMU |
 | `preferences` | `Preferences.new(namespace)`: small Strings kept in the flash across resets and power cuts, as Arduino's Preferences keeps them (in ESP-IDF's NVS partition). `store[key]` (nil when there is none), `store[key] = value` (committed at once), `store.delete(key)`. Names of at most 15 characters, values of up to 1023 bytes |
 | `pulse_counter` | `PulseCounter.new(pin_a, pin_b, glitch_ns: 1000, pull_up: true)`, a quadrature encoder counted at x4 on the PCNT peripheral, as in PicoRuby (picoruby-pulse_counter); `count` (signed, past the 16-bit hardware counter), `clear`. Pulses shorter than `glitch_ns` are ignored (0 turns the filter off). One PCNT unit per counter (4 on the ESP32-S3; none on the ESP32-C2 and -C3, where the setup raises) |
 | `pwm` | `PWM.new(pin, frequency:, duty: 50)` on the LEDC peripheral (without `frequency:` the pin is taken but not started); `frequency(hz)` (0 stops it, low), `period_us(us)`, `duty(percent)`, `pulse_width_us(us)`. One LEDC channel per PWM (8 on the ESP32-S3), at up to four frequencies at once |
@@ -371,6 +372,18 @@ s = TCPSocket.new("example.com", 80)
 s.write("HEAD / HTTP/1.1\r\nHost: example.com\r\nConnection: close\r\n\r\n")
 puts s.gets
 s.close
+```
+
+The chip can also be an access point of its own, for a PC or a phone to
+join with no router in between. It is 192.168.4.1 and hands out
+192.168.4.2 on; sockets bound to `0.0.0.0` take what comes through it. It
+can run beside the station: `connect_timeout` then joins a network as well,
+and the access point moves to that network's channel.
+
+```ruby
+Network::WiFi.init("JP")
+Network::WiFi::AccessPoint.start("my-device", "my-password", channel: 6)
+puts Network::WiFi::AccessPoint.ipv4_address # 192.168.4.1
 ```
 
 QEMU has no Wi-Fi (the driver stops in the RF calibration of

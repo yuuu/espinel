@@ -1,8 +1,10 @@
-/* Network interfaces on ESP-IDF: the Wi-Fi station and, under QEMU, the
-   OpenCores Ethernet that `idf.py qemu` attaches (-nic user,model=open_eth).
-   Each one is brought up until DHCP gives it an address; after that lwIP
-   carries the sockets of Spinel's `require "socket"`, which needs nothing
-   from this package. The Ruby half is network.rb.
+/* Network interfaces on ESP-IDF: the Wi-Fi station, the Wi-Fi access point
+   and, under QEMU, the OpenCores Ethernet that `idf.py qemu` attaches
+   (-nic user,model=open_eth). A station or the Ethernet is brought up until
+   DHCP gives it an address; the access point has its own (192.168.4.1) and
+   hands out addresses with DHCP. After that lwIP carries the sockets of
+   Spinel's `require "socket"`, which needs nothing from this package. The
+   Ruby half is network.rb.
 
    Results are esp_err_t codes, or for a connect 0 (an address), -1 (the
    network refused us: a wrong password, no AP with the security asked
@@ -31,7 +33,7 @@
 static const char *TAG = "network";
 
 /* network.rb names them by these numbers */
-enum { IF_WIFI, IF_ETH, IF_COUNT };
+enum { IF_WIFI, IF_ETH, IF_WIFI_AP, IF_COUNT };
 #define GOT_IP(i) (BIT0 << ((i) * 2))
 #define LOST(i)   (BIT1 << ((i) * 2))
 
@@ -88,7 +90,7 @@ int espinel_net_dhcp_supplied(int ifc) {
   return esp_netif_dhcpc_get_status(netifs[ifc], &st) == ESP_OK && st == ESP_NETIF_DHCP_STARTED;
 }
 
-/* ---- Wi-Fi station ---- */
+/* ---- Wi-Fi: the station and the access point ---- */
 
 #if SOC_WIFI_SUPPORTED
 
@@ -98,12 +100,18 @@ int espinel_wifi_auth_wpa2_psk(void) { return WIFI_AUTH_WPA2_PSK; }
 int espinel_wifi_auth_wpa_wpa2_psk(void) { return WIFI_AUTH_WPA_WPA2_PSK; }
 int espinel_wifi_auth_wpa3_psk(void) { return WIFI_AUTH_WPA3_PSK; }
 
-static bool wifi_initialized, wifi_started;
+/* The driver runs while the station or the access point is on (sta_on,
+   ap_on): its mode is the two together, and it stops when both are off. */
+static bool wifi_initialized, wifi_started, sta_on, ap_on;
 static volatile int wifi_reason;
 
 static void wifi_event(void *arg, esp_event_base_t base, int32_t id, void *data) {
   (void)arg;
-  if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
+  if (base == WIFI_EVENT && id == WIFI_EVENT_AP_START) {
+    xEventGroupSetBits(events, GOT_IP(IF_WIFI_AP));
+  } else if (base == WIFI_EVENT && id == WIFI_EVENT_AP_STOP) {
+    xEventGroupClearBits(events, GOT_IP(IF_WIFI_AP));
+  } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
     wifi_reason = ((wifi_event_sta_disconnected_t *)data)->reason;
     xEventGroupClearBits(events, GOT_IP(IF_WIFI));
     xEventGroupSetBits(events, LOST(IF_WIFI));
@@ -139,22 +147,50 @@ int espinel_wifi_init(const char *country) {
   esp_err_t err = nvs_init();
   if (err == ESP_OK) err = net_init();
   if (err != ESP_OK) return err;
-  netifs[IF_WIFI] = esp_netif_create_default_wifi_sta();
-  if (!netifs[IF_WIFI]) return ESP_FAIL;
   wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
   if ((err = esp_wifi_init(&cfg)) != ESP_OK) return err;
   if ((err = esp_event_handler_register(WIFI_EVENT, WIFI_EVENT_STA_DISCONNECTED, wifi_event, NULL)) != ESP_OK ||
+      (err = esp_event_handler_register(WIFI_EVENT, WIFI_EVENT_AP_START, wifi_event, NULL)) != ESP_OK ||
+      (err = esp_event_handler_register(WIFI_EVENT, WIFI_EVENT_AP_STOP, wifi_event, NULL)) != ESP_OK ||
       (err = esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, wifi_event, NULL)) != ESP_OK ||
       (err = esp_event_handler_register(IP_EVENT, IP_EVENT_STA_LOST_IP, wifi_event, NULL)) != ESP_OK)
     return err;
   if ((err = esp_wifi_set_storage(WIFI_STORAGE_RAM)) != ESP_OK) return err;
-  if ((err = esp_wifi_set_mode(WIFI_MODE_STA)) != ESP_OK) return err;
   if (country && (err = esp_wifi_set_country_code(country, true)) != ESP_OK) return err;
   wifi_initialized = true;
   return ESP_OK;
 }
 
 int espinel_wifi_initialized(void) { return wifi_initialized; }
+
+/* Turns the station or the access point on or off: creates its netif the
+   first time, sets the driver's mode to what is on, and starts or stops
+   the driver. */
+static esp_err_t wifi_switch(bool sta, bool ap) {
+  esp_err_t err;
+  if (sta && !netifs[IF_WIFI] && !(netifs[IF_WIFI] = esp_netif_create_default_wifi_sta())) return ESP_FAIL;
+  if (ap && !netifs[IF_WIFI_AP] && !(netifs[IF_WIFI_AP] = esp_netif_create_default_wifi_ap())) return ESP_FAIL;
+  if (!sta && !ap) {
+    if (wifi_started && (err = esp_wifi_stop()) != ESP_OK) return err;
+    wifi_started = false;
+    sta_on = ap_on = false;
+    xEventGroupClearBits(events, GOT_IP(IF_WIFI) | GOT_IP(IF_WIFI_AP));
+    return ESP_OK;
+  }
+  wifi_mode_t mode = sta && ap ? WIFI_MODE_APSTA : sta ? WIFI_MODE_STA : WIFI_MODE_AP;
+  if ((err = esp_wifi_set_mode(mode)) != ESP_OK) return err;
+  sta_on = sta;
+  ap_on = ap;
+  if (!sta) xEventGroupClearBits(events, GOT_IP(IF_WIFI));
+  return ESP_OK;
+}
+
+static esp_err_t wifi_start(void) {
+  if (wifi_started) return ESP_OK;
+  esp_err_t err = esp_wifi_start();
+  if (err == ESP_OK) wifi_started = true;
+  return err;
+}
 
 /* Reasons that another try will not change. Anything else (the AP not
    heard in a scan, a beacon timeout) is tried again until the time runs
@@ -174,18 +210,16 @@ static bool wifi_refused(int reason) {
 int espinel_wifi_connect(const char *ssid, const char *password, int auth, int timeout_ms) {
   if (!wifi_initialized) return ESP_ERR_WIFI_NOT_INIT;
   if (!ssid) return ESP_ERR_INVALID_ARG;
-  esp_wifi_disconnect();
+  esp_err_t err;
+  if (sta_on) esp_wifi_disconnect();
+  else if ((err = wifi_switch(true, ap_on)) != ESP_OK) return err;
   wifi_config_t conf = { 0 };
   strlcpy((char *)conf.sta.ssid, ssid, sizeof conf.sta.ssid);
   if (password) strlcpy((char *)conf.sta.password, password, sizeof conf.sta.password);
   conf.sta.threshold.authmode = (wifi_auth_mode_t)auth;
   conf.sta.pmf_cfg.capable = true;
-  esp_err_t err = esp_wifi_set_config(WIFI_IF_STA, &conf);
-  if (err != ESP_OK) return err;
-  if (!wifi_started) {
-    if ((err = esp_wifi_start()) != ESP_OK) return err;
-    wifi_started = true;
-  }
+  if ((err = esp_wifi_set_config(WIFI_IF_STA, &conf)) != ESP_OK) return err;
+  if ((err = wifi_start()) != ESP_OK) return err;
   int64_t deadline = deadline_after(timeout_ms);
   xEventGroupClearBits(events, GOT_IP(IF_WIFI) | LOST(IF_WIFI));
   for (;;) {
@@ -206,13 +240,53 @@ int espinel_wifi_connect(const char *ssid, const char *password, int auth, int t
   return -2;
 }
 
+/* Leaves the network; the access point, if on, stays up */
 int espinel_wifi_disconnect(void) {
-  if (!wifi_started) return ESP_OK;
+  if (!sta_on) return ESP_OK;
   esp_wifi_disconnect();
-  esp_err_t err = esp_wifi_stop();
-  wifi_started = false;
-  xEventGroupClearBits(events, GOT_IP(IF_WIFI));
-  return err;
+  return wifi_switch(false, ap_on);
+}
+
+/* Starts the access point (192.168.4.1, handing out addresses with DHCP)
+   and waits up to a second for it to be up. password "" makes it open;
+   otherwise it takes WPA2 (8 to 63 characters). channel 1 to 13; with the
+   station joined to a network the access point moves to that network's
+   channel. */
+int espinel_wifi_start_ap(const char *ssid, const char *password, int channel, int max_connections) {
+  if (!wifi_initialized) return ESP_ERR_WIFI_NOT_INIT;
+  if (!ssid || !*ssid || strlen(ssid) > 32) return ESP_ERR_INVALID_ARG;
+  size_t pwlen = password ? strlen(password) : 0;
+  if (pwlen != 0 && (pwlen < 8 || pwlen > 63)) return ESP_ERR_INVALID_ARG;
+  if (channel < 1 || channel > 13 || max_connections < 1 || max_connections > 10) return ESP_ERR_INVALID_ARG;
+  esp_err_t err;
+  if (!ap_on && (err = wifi_switch(sta_on, true)) != ESP_OK) return err;
+  wifi_config_t conf = { 0 };
+  strlcpy((char *)conf.ap.ssid, ssid, sizeof conf.ap.ssid);
+  conf.ap.ssid_len = strlen(ssid);
+  if (pwlen) strlcpy((char *)conf.ap.password, password, sizeof conf.ap.password);
+  conf.ap.authmode = pwlen ? WIFI_AUTH_WPA2_PSK : WIFI_AUTH_OPEN;
+  conf.ap.channel = channel;
+  conf.ap.max_connection = max_connections;
+  conf.ap.pmf_cfg.capable = true;
+  if ((err = esp_wifi_set_config(WIFI_IF_AP, &conf)) != ESP_OK) return err;
+  if ((err = wifi_start()) != ESP_OK) return err;
+  xEventGroupWaitBits(events, GOT_IP(IF_WIFI_AP), pdFALSE, pdFALSE, pdMS_TO_TICKS(1000));
+  return espinel_net_up(IF_WIFI_AP) ? ESP_OK : ESP_ERR_TIMEOUT;
+}
+
+/* Stops the access point; the station, if on, stays joined */
+int espinel_wifi_stop_ap(void) {
+  if (!ap_on) return ESP_OK;
+  return wifi_switch(sta_on, false);
+}
+
+int espinel_wifi_ap_on(void) { return ap_on; }
+
+/* how many stations have joined the access point */
+int espinel_wifi_ap_stations(void) {
+  wifi_sta_list_t list;
+  if (!ap_on || !wifi_started || esp_wifi_ap_get_sta_list(&list) != ESP_OK) return 0;
+  return list.num;
 }
 
 /* PicoRuby's link states (CYW43's numbering): 0 down, 2 joined without an
@@ -221,7 +295,7 @@ int espinel_wifi_link_status(void) {
   wifi_ap_record_t ap;
   if (!wifi_initialized) return 5;
   if (espinel_net_up(IF_WIFI)) return 3;
-  if (wifi_started && esp_wifi_sta_get_ap_info(&ap) == ESP_OK) return 2;
+  if (sta_on && wifi_started && esp_wifi_sta_get_ap_info(&ap) == ESP_OK) return 2;
   return 0;
 }
 
@@ -245,6 +319,16 @@ int espinel_wifi_connect(const char *s, const char *p, int a, int t) {
   return ESP_ERR_NOT_SUPPORTED;
 }
 int espinel_wifi_disconnect(void) { return ESP_OK; }
+int espinel_wifi_start_ap(const char *s, const char *p, int c, int m) {
+  (void)s;
+  (void)p;
+  (void)c;
+  (void)m;
+  return ESP_ERR_NOT_SUPPORTED;
+}
+int espinel_wifi_stop_ap(void) { return ESP_OK; }
+int espinel_wifi_ap_on(void) { return 0; }
+int espinel_wifi_ap_stations(void) { return 0; }
 int espinel_wifi_link_status(void) { return 5; }
 
 #endif
