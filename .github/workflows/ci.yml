@@ -1,7 +1,8 @@
 # Checks the C and Ruby format (rake lint), builds the development image
 # once (kept in GHCR, tagged by the Spinel commit and the Dockerfile), the
-# firmware for lib/main.rb and every example with it, and runs the host
-# tests (test/host/) and test/qemu/*.rb under QEMU (rake test:qemu) in it.
+# firmware for lib/main.rb, every example and test/path_deps/app with it,
+# and runs the host tests (test/host/) and test/qemu/*.rb under QEMU (rake
+# test:qemu) in it.
 name: ci
 
 on:

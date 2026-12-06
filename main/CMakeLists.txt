@@ -5,6 +5,17 @@ set(ESPINEL_MAIN "lib/main.rb" CACHE STRING "The Ruby program's entry point, abs
 get_filename_component(RUBY_MAIN ${ESPINEL_MAIN} ABSOLUTE BASE_DIR ${CMAKE_CURRENT_LIST_DIR}/..)
 get_filename_component(RUBY_LIB ${RUBY_MAIN} DIRECTORY)
 set(RUBY_PACKAGES ${CMAKE_CURRENT_LIST_DIR}/../packages)
+# The project's path dependencies (its spin.toml), each at <ESPINEL_DEPS>/<name>:
+# rake build mounts them there and passes the directory, or nothing
+set(ESPINEL_DEPS "" CACHE STRING "The directory the project's path dependencies are in, each at <name>/, or empty")
+set(SPINEL_INCLUDES -I ${RUBY_PACKAGES})
+set(RUBY_DEPS_RB)
+set(RUBY_DEPS_C)
+if(ESPINEL_DEPS)
+  list(APPEND SPINEL_INCLUDES -I ${ESPINEL_DEPS})
+  set(RUBY_DEPS_RB ${ESPINEL_DEPS}/*.rb)
+  set(RUBY_DEPS_C ${ESPINEL_DEPS}/*/*.c ${ESPINEL_DEPS}/*/*/*.c)
+endif()
 
 set(MAIN_REQUIRES spinel esp_driver_gpio esp_driver_uart
                   esp_driver_i2c esp_driver_spi esp_driver_ledc esp_driver_pcnt
@@ -48,8 +59,13 @@ const int espinel_vm_def_count = ${vm_count};
 ")
 set_source_files_properties(${VM_OBJS} PROPERTIES EXTERNAL_OBJECT TRUE GENERATED TRUE)
 
-# packages/*/*.c is linked once and shared by every VM (espinel_vm.h)
+# packages/*/*.c, and the dependencies' C laid out the same way, are linked
+# once and shared by every VM (espinel_vm.h)
 file(GLOB PACKAGE_C_SRCS ${RUBY_PACKAGES}/*/*.c ${RUBY_PACKAGES}/*/*/*.c)
+if(RUBY_DEPS_C)
+  file(GLOB DEPS_C_SRCS CONFIGURE_DEPENDS ${RUBY_DEPS_C})
+  list(APPEND PACKAGE_C_SRCS ${DEPS_C_SRCS})
+endif()
 idf_component_register(SRCS main.c ${VM_TABLE_C} ${VM_OBJS} ${PACKAGE_C_SRCS}
                        PRIV_REQUIRES ${MAIN_REQUIRES})
 
@@ -61,7 +77,7 @@ if(CONFIG_ESPINEL_STACK_CHECK)
        -finstrument-functions-exclude-file-list=$ENV{SPINEL_DIR}/lib)
 endif()
 # a change to any .rb a program may require compiles every program again
-file(GLOB_RECURSE RUBY_SRCS CONFIGURE_DEPENDS ${RUBY_LIB}/*.rb ${RUBY_PACKAGES}/*.rb)
+file(GLOB_RECURSE RUBY_SRCS CONFIGURE_DEPENDS ${RUBY_LIB}/*.rb ${RUBY_PACKAGES}/*.rb ${RUBY_DEPS_RB})
 
 # Keeps each function and object in its own section through `-r`, so the
 # final link's --gc-sections still drops what is unused (not every
@@ -80,7 +96,7 @@ function(espinel_add_vm vm src)
   set(r ${CMAKE_CURRENT_BINARY_DIR}/vm_${vm}_r.o)
   set(o ${CMAKE_CURRENT_BINARY_DIR}/vm_${vm}.o)
   add_custom_command(OUTPUT ${c}
-    COMMAND spinel -I ${RUBY_PACKAGES} ${src} -c --cc=${CMAKE_C_COMPILER} -o ${c}
+    COMMAND spinel ${SPINEL_INCLUDES} ${src} -c --cc=${CMAKE_C_COMPILER} -o ${c}
     DEPENDS ${RUBY_SRCS}
     COMMENT "Spinel: compiling ${src} to C"
     VERBATIM)

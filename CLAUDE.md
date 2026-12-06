@@ -55,6 +55,18 @@ kept in a separate work log, not in this repository.
   checkout is mounted at `/ruby-project<its host path>` in the container,
   so two of them never share an entry point (ninja would keep the first's
   C when the second's files are older).
+- A project's `spin.toml` (beside its `main.rb`) declares path dependencies,
+  `name = { path = "..." }` under `[dependencies]`, relative to the project
+  (the Rakefile's `spin_path_dependencies`, a parser for that form only;
+  git and index sources are refused). A dependency's own `spin.toml` is
+  followed. Each is mounted read-only at `/ruby-deps<project's host
+  path>/<name>`, and that directory goes to `idf.py` as `-DESPINEL_DEPS=`
+  on every build (empty without dependencies), so the -I root names each
+  package by its dependency name whatever its directory is called.
+  `main/CMakeLists.txt` adds it to every program's `spinel -I`, compiles
+  its `*/*.c` and `*/*/*.c` as `packages/`' C, and adds its `.rb` to the
+  programs' DEPENDS. A dependency may not share a bundled package's name.
+  `test/path_deps/app` (in `rake build:all`) uses two.
 - `packages/<name>/`: spin-package layout (`<name>.rb`, `spin.toml`, carried
   `.c`). `require "<name>"` finds them through `spinel -I packages`; their
   `.c` files are compiled into the `main` component, whose `PRIV_REQUIRES`
