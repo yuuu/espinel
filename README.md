@@ -140,7 +140,8 @@ bundle exec rake flash monitor PROJECT=examples/blink
 The directory can be one of your own, anywhere (relative to where rake
 runs): a `main.rb` and the files it `require_relative`s. One outside this
 checkout is mounted into the container. `require "<package>"` still finds
-`packages/`.
+`packages/`, and a `spin.toml` beside `main.rb` can add packages of your
+own that live elsewhere (see Path dependencies).
 
 | Example | |
 |---|---|
@@ -177,6 +178,52 @@ firmware.
 | `ssl_socket` | TLS clients, as in PicoRuby: `SSLSocket.open(host, port, ctx = SSLContext.new)`, or `SSLSocket.new(tcp_socket, ctx)` with `hostname=` and `connect`; `write`, `puts`, `print`, `gets`, `read`, `readpartial`, `eof?`, `close` (`sync_close` also closes the TCP socket, by default), `timeout=`, `cipher`, `ssl_version`, `verify_result`. `SSLContext`: `verify_mode=` (`VERIFY_PEER`, the default, or `VERIFY_NONE`), `set_ca_pem`, `set_cert_pem`, `set_key_pem` |
 | `task` | `Task.new(:name, core: nil, priority: 5, stack_size: 32 * 1024)` starts `tasks/<name>.rb` on a FreeRTOS task of its own (see Tasks); `join(timeout = nil)`, `value` (its exit status), `alive?`; `Task.current`, `Task.core`, `Task.list`. `Task::Queue.new(:name, capacity = 8)` opens a named queue of Strings shared by every program: `push(str, timeout: nil)`, `pop(timeout: nil)` (nil when the time ran out), `size`, `empty?` |
 | `uart` | `UART.new(unit, baudrate: 9600, txd_pin:, rxd_pin:)` (also `data_bits:`, `stop_bits:`, `parity: UART::EVEN or UART::ODD`, `flow_control: UART::RTSCTS` with `rts_pin:`, `cts_pin:`); `write(string)`, `puts`, `read(bytes)` and `gets` (both wait), `bytes_available`, `can_read_line`, `flush`, `clear_rx_buffer`, `send_break(seconds)`, `setmode(...)`. Unit 0 is the console |
+
+### Path dependencies
+
+A project (`PROJECT=<dir>`, or `lib/`) can use spin packages kept outside
+this checkout, shared between projects, say. Declare them in a `spin.toml`
+beside its `main.rb`, by path, relative to that directory:
+
+```toml
+[package]
+name = "square"
+version = "0.1.0"
+
+[dependencies]
+rover = { path = "../packages/rover" }
+```
+
+```
+firmware/packages/rover/spin.toml
+firmware/packages/rover/rover.rb      # require "rover"
+firmware/packages/rover/motor.rb      # require "rover/motor"
+firmware/packages/rover/drive/pid.rb  # require "rover/drive/pid"
+firmware/square/main.rb
+firmware/square/spin.toml
+```
+
+```sh
+bundle exec rake build PROJECT=/path/to/firmware/square
+```
+
+Each dependency is mounted into the container at `<name>/` of one
+directory that is passed to Spinel as an `-I` root, so whatever its
+directory is called, `require "<name>"` finds `<name>.rb` in it,
+`require "<name>/<file>"` a `<file>.rb` (or `<file>/<file>.rb`) in it, and
+the package's own files can also `require_relative` each other. A
+dependency's `.c` files (`<dir>/*.c` and `<dir>/*/*.c`) are compiled into
+the firmware as a bundled package's are, and an edit to any of its `.rb`
+files compiles the programs again. `tasks/<name>.rb` and `rake c` find
+the dependencies too.
+
+A dependency's own `spin.toml` is read the same way, so its path
+dependencies come along. Only the `name = { path = "..." }` form is read:
+git and index dependencies (`{ git = ... }`, `"~> 1.0"`) and
+`[dependencies.<name>]` tables are refused, as is a dependency named like
+a bundled package (`gpio`, say) or one name at two paths. Other keys of
+`spin.toml` are not read. `test/path_deps/app` is such a project, built by
+`rake build:all` and runnable under QEMU.
 
 ```ruby
 require "gpio"

@@ -35,10 +35,74 @@ def ruby_main
   File.join(ruby_project.delete_prefix("#{__dir__}/"), "main.rb")
 end
 
+# The path dependencies a spin.toml in dir declares, as { name => host
+# directory }: the `name = { path = "..." }` form of its [dependencies],
+# relative to dir. Other sources (git, the index) are refused.
+def spin_path_dependencies(dir)
+  toml = File.join(dir, "spin.toml")
+  return {} unless File.file?(toml)
+
+  deps = {}
+  section = nil
+  File.readlines(toml, chomp: true).each_with_index do |line, i|
+    where = "#{toml}:#{i + 1}"
+    line = line.sub(/\s+#.*\z/, "").strip
+    next if line.empty? || line.start_with?("#")
+
+    if line.start_with?("[")
+      section = line
+      abort "#{where}: #{line}: write each dependency as name = { path = \"...\" } under [dependencies]" if section.start_with?("[dependencies.")
+      next
+    end
+    next unless section == "[dependencies]"
+
+    if (m = line.match(/\A([A-Za-z_][A-Za-z0-9_-]*)\s*=\s*\{\s*path\s*=\s*"([^"]+)"\s*\}\z/))
+      deps[m[1]] = File.expand_path(m[2], dir)
+    else
+      abort "#{where}: #{line}: only path dependencies (name = { path = \"...\" }) are supported; git and index dependencies are not"
+    end
+  end
+  deps
+end
+
+# The project's path dependencies, and theirs, as { name => host directory }
+def ruby_dependencies
+  found = {}
+  queue = [[ruby_project, spin_path_dependencies(ruby_project)]]
+  until queue.empty?
+    from, deps = queue.shift
+    deps.each do |name, dir|
+      File.directory?(dir) or abort "#{from}/spin.toml: the dependency #{name}'s path #{dir} is not a directory"
+      File.exist?(File.join(__dir__, "packages", name)) and abort "#{from}/spin.toml: #{name} is a package of espinel's own (packages/#{name}); name the dependency otherwise"
+      dir = File.realpath(dir)
+      if found.key?(name)
+        found[name][0] == dir or abort "#{from}/spin.toml: #{name} is #{dir}, but #{found[name][1]}/spin.toml has it at #{found[name][0]}"
+        next
+      end
+      found[name] = [dir, from]
+      queue << [dir, spin_path_dependencies(dir)]
+    end
+  end
+  found.transform_values(&:first)
+end
+
+# Every dependency is mounted at <this directory>/<its name>, one -I root
+# for Spinel whatever the directories are called on the host; under the
+# project's own path, as the project is, so two projects never share one.
+def deps_mount
+  "/ruby-deps#{ruby_project}"
+end
+
+# The -I root of the dependencies as the container sees it, or nil
+def deps_root
+  deps_mount unless ruby_dependencies.empty?
+end
+
 def container(*cmd)
   tty = $stdin.tty? ? ["-it"] : []
   mounts = ["-v", "#{__dir__}:/project"]
   mounts += ["-v", "#{ruby_project}:#{outside_mount}"] if outside_project?
+  ruby_dependencies.each { |name, dir| mounts += ["-v", "#{dir}:#{deps_mount}/#{name}:ro"] }
   sh "docker", "run", "--rm", *tty,
      "--user", "#{Process.uid}:#{Process.gid}", "-e", "HOME=/tmp",
      "-e", "IDF_CCACHE_ENABLE=#{CCACHE}", "-e", "CCACHE_DIR=/project/.ccache",
@@ -74,12 +138,13 @@ desc "Build the firmware (PROJECT=<dir> builds <dir>/main.rb in place of lib/mai
 task :build do
   wanted = ENV["TARGET"]
   set_target wanted if wanted && wanted != configured_target
-  container "idf.py", "-DESPINEL_MAIN=#{ruby_main}", "build"
+  container "idf.py", "-DESPINEL_MAIN=#{ruby_main}", "-DESPINEL_DEPS=#{deps_root}", "build"
 end
 
-desc "Build lib/main.rb and every example in turn (TARGET=<soc> as for rake build); what CI runs"
+desc "Build lib/main.rb, every example and test/path_deps/app in turn (TARGET=<soc> as for rake build); what CI runs"
 task "build:all" do
-  projects = ["lib", *Dir["examples/*/main.rb"].sort.map { |f| File.dirname(f) }]
+  # test/path_deps/app: a project with path dependencies (spin.toml)
+  projects = ["lib", *Dir["examples/*/main.rb"].sort.map { |f| File.dirname(f) }, "test/path_deps/app"]
   projects.each do |project|
     # An example that reads a config.rb builds with its config.example.rb
     example = File.join(project, "config.example.rb")
@@ -209,7 +274,9 @@ desc "Print the C that Spinel generates for lib/main.rb (or PROJECT=<dir>; TASK=
 task :c do
   entry = ruby_main
   entry = File.join(File.dirname(entry), "tasks", "#{ENV["TASK"]}.rb") unless ENV["TASK"].to_s.empty?
-  container "spinel", "-I", "packages", entry, "-S"
+  includes = ["-I", "packages"]
+  includes += ["-I", deps_root] if deps_root
+  container "spinel", *includes, entry, "-S"
 end
 
 namespace :test do
