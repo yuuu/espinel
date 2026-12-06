@@ -118,7 +118,8 @@ kept in a separate work log, not in this repository.
 - `main/`: compiles every program, the entry point (`ESPINEL_MAIN`) and
   each `tasks/<name>.rb` beside it, to C at build time (`spinel -I packages
   ... -c --cc=<target gcc>`), and links each into a VM: one relocatable
-  object (`gcc -r`) of its generated C, `vm_entry.c` and the members of
+  object (`gcc -r`) of its generated C, `vm_entry.c`, `vm_exit.c`,
+  `vm_alloc.c` and the members of
   `espinel_rt` and `espinel_vm_support` (`stack_check.c` and Spinel's own
   packages' C, which call the runtime) it needs, with every symbol made
   local but `espinel_vm_<name>_run` (`objcopy --keep-global-symbol`). So
@@ -129,13 +130,16 @@ kept in a separate work log, not in this repository.
   program requires `task` or not: `main.c` only sets the console up and
   starts "main" through it with a 32 KB stack (the main task's 3.5 KB is
   too small); the others start from Ruby (`Task.new`).
-  - `vm_entry.c` (each VM's) takes over what the C library keeps for the
-    whole process: `atexit`, `exit` and `_exit` (a VM's exit runs its own
-    handlers and returns from its run function), and `malloc`/`calloc`/
-    `realloc`, which on failure ask every VM to collect at its next
-    allocation (`espinel_task_pressure` lowers their `sp_gc_threshold`) and
-    try again for a second. After the program ends it drops the roots and
-    collects until a full cycle has run, freeing the program's objects.
+  - Each VM's own files take over what the C library keeps for the whole
+    process: `vm_exit.c` `atexit`, `exit` and `_exit` (a VM's exit runs its
+    own handlers and returns from its run function), `vm_alloc.c`
+    `malloc`/`calloc`/`realloc`, which on failure ask every VM to collect
+    at its next allocation (`espinel_task_pressure` lowers their
+    `sp_gc_threshold`) and try again for a second. `vm_entry.c` is the
+    run function: it fills in the VM's `espinel_vm`, seeds `Kernel#rand`,
+    sets the GC's budget and the stack check up, runs the program, and
+    after it drops the roots and collects until a full cycle has run,
+    freeing the program's objects. `vm.h` is what the three share.
   - Code linked once for the whole firmware (`task.c`, `port/sp_esp.c`,
     the packages' C) must keep no state of one Ruby program's in a static:
     two VMs call it at once. The packages keep it in memory the Ruby
@@ -281,7 +285,7 @@ The model for all of this is Spinel's own wasm32-wasi port
 - LEDC (the `pwm` package) sets up without an error under QEMU, so the
   timer and channel bookkeeping can be checked there, but not the output.
 - ESP-IDF's `_exit` is `abort()`, a panic and a reboot. Each VM's
-  `vm_entry.c` defines `exit()` and `_exit()` to run its `atexit` handlers
+  `vm_exit.c` defines `exit()` and `_exit()` to run its `atexit` handlers
   (not for `_exit`), flush, and return from the VM's run function, so
   `exit`, `exit!`, `abort` and an uncaught exception end with `spinel_main
   returned <status>` (`[<name>] spinel_main returned ...` for a task) and

@@ -10,8 +10,9 @@
    The packages' C is linked once for the whole firmware, so it must not
    name Spinel's globals (each VM has its own, and they are local to it):
    it goes through espinel_vm_current() and espinel_ffi_bin_len() instead.
-   What it keeps for one program between two calls (a result buffer, a
-   table of sessions) it keeps in espinel_vm_local(). */
+   What it keeps for one program between two calls and cannot hand to the
+   Ruby object that owns it (network's address text, preferences' last
+   value) it keeps in espinel_vm_local(). */
 #ifndef ESPINEL_TASK_H
 #define ESPINEL_TASK_H
 #include <stddef.h>

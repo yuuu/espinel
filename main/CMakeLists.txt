@@ -85,7 +85,8 @@ foreach(sec .text .literal .rodata .data .bss .sdata .sbss .srodata .tbss .tdata
   list(APPEND VM_UNIQUE "-Wl,--unique=${sec}.*")
 endforeach()
 
-# vm_<name>.o: the program's C, vm_entry.c and the runtime members they use,
+# vm_<name>.o: the program's C, vm_entry.c, vm_exit.c, vm_alloc.c and the
+# runtime members they use,
 # with every symbol made local but espinel_vm_<name>_run, so no two VMs
 # share Spinel's globals
 function(espinel_add_vm vm src)
@@ -99,7 +100,7 @@ function(espinel_add_vm vm src)
     VERBATIM)
   set_source_files_properties(${c} PROPERTIES COMPILE_OPTIONS "${RUBY_C_OPTIONS}")
 
-  add_library(espinel_vm_${vm} OBJECT ${c} vm_entry.c)
+  add_library(espinel_vm_${vm} OBJECT ${c} vm_entry.c vm_exit.c vm_alloc.c)
   target_link_libraries(espinel_vm_${vm} PRIVATE idf::spinel idf::freertos idf::esp_hw_support)
   target_include_directories(espinel_vm_${vm} PRIVATE ${RUBY_PACKAGES}/task)
   target_compile_definitions(espinel_vm_${vm} PRIVATE ESPINEL_VM_RUN=espinel_vm_${vm}_run)
