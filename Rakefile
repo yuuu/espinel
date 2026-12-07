@@ -1,5 +1,7 @@
 require "json"
 require "esp_flash"
+require_relative "cli/lib/espinel/spin_toml"
+require_relative "cli/lib/espinel/version"
 
 IMAGE = ENV.fetch("ESPINEL_IMAGE", "espinel-idf:v6.1")
 SPINEL_CHECKOUT = ENV.fetch("SPINEL_CHECKOUT", "../spinel")
@@ -35,55 +37,13 @@ def ruby_main
   File.join(ruby_project.delete_prefix("#{__dir__}/"), "main.rb")
 end
 
-# The path dependencies a spin.toml in dir declares, as { name => host
-# directory }: the `name = { path = "..." }` form of its [dependencies],
-# relative to dir. Other sources (git, the index) are refused.
-def spin_path_dependencies(dir)
-  toml = File.join(dir, "spin.toml")
-  return {} unless File.file?(toml)
-
-  deps = {}
-  section = nil
-  File.readlines(toml, chomp: true).each_with_index do |line, i|
-    where = "#{toml}:#{i + 1}"
-    line = line.sub(/\s+#.*\z/, "").strip
-    next if line.empty? || line.start_with?("#")
-
-    if line.start_with?("[")
-      section = line
-      abort "#{where}: #{line}: write each dependency as name = { path = \"...\" } under [dependencies]" if section.start_with?("[dependencies.")
-      next
-    end
-    next unless section == "[dependencies]"
-
-    if (m = line.match(/\A([A-Za-z_][A-Za-z0-9_-]*)\s*=\s*\{\s*path\s*=\s*"([^"]+)"\s*\}\z/))
-      deps[m[1]] = File.expand_path(m[2], dir)
-    else
-      abort "#{where}: #{line}: only path dependencies (name = { path = \"...\" }) are supported; git and index dependencies are not"
-    end
-  end
-  deps
-end
-
-# The project's path dependencies, and theirs, as { name => host directory }
+# The project's path dependencies (its spin.toml), and theirs, as { name =>
+# host directory }; the parser is the espinel gem's (cli/)
 def ruby_dependencies
-  found = {}
-  queue = [[ruby_project, spin_path_dependencies(ruby_project)]]
-  until queue.empty?
-    from, deps = queue.shift
-    deps.each do |name, dir|
-      File.directory?(dir) or abort "#{from}/spin.toml: the dependency #{name}'s path #{dir} is not a directory"
-      File.exist?(File.join(__dir__, "packages", name)) and abort "#{from}/spin.toml: #{name} is a package of espinel's own (packages/#{name}); name the dependency otherwise"
-      dir = File.realpath(dir)
-      if found.key?(name)
-        found[name][0] == dir or abort "#{from}/spin.toml: #{name} is #{dir}, but #{found[name][1]}/spin.toml has it at #{found[name][0]}"
-        next
-      end
-      found[name] = [dir, from]
-      queue << [dir, spin_path_dependencies(dir)]
-    end
-  end
-  found.transform_values(&:first)
+  reserved = Dir[File.join(__dir__, "packages", "*")].map { |d| File.basename(d) }
+  Espinel::SpinToml.dependencies(ruby_project, reserved: reserved)
+rescue Espinel::Error => e
+  abort e.message
 end
 
 # Every dependency is mounted at <this directory>/<its name>, one -I root
@@ -118,6 +78,16 @@ task :image do
   warn "note: #{SPINEL_CHECKOUT} is at #{head.empty? ? "an unknown commit" : head}, not .spinel-version's #{SPINEL_VERSION}" if head != SPINEL_VERSION
   sh "docker", "build", "--build-context", "spinel=#{SPINEL_CHECKOUT}",
      "-f", "docker/Dockerfile", "-t", IMAGE, "."
+end
+
+# The release image: the development image with espinel itself in it
+# (docker/release.Dockerfile), what the espinel gem (cli/) builds with
+RELEASE_IMAGE = ENV.fetch("ESPINEL_RELEASE_IMAGE", "ghcr.io/yuuu/espinel:#{Espinel::VERSION}")
+
+desc "Build the release image #{RELEASE_IMAGE} on the development image (#{IMAGE})"
+task "release:image" do
+  sh "docker", "build", "--build-arg", "BASE=#{IMAGE}", "--build-arg", "VERSION=#{Espinel::VERSION}",
+     "-f", "docker/release.Dockerfile", "-t", RELEASE_IMAGE, "."
 end
 
 def configured_target
@@ -202,7 +172,7 @@ desc "Build and run the firmware under QEMU for SECONDS (default 15)"
 task :qemu, [:seconds] => :build do |_, args|
   seconds = Integer(args[:seconds] || ENV.fetch("QEMU_SECONDS", "15"))
   container "bash", "-c", <<~SH
-    timeout #{seconds} idf.py qemu </dev/null > >(sed -n '/ESP-ROM/,$p') 2>&1 &
+    timeout #{seconds} idf.py qemu </dev/null > >(sed -u -n '/ESP-ROM/,$p') 2>&1 &
     t=$!
     trap 'kill -TERM $t 2>/dev/null' INT TERM
     wait $t; rc=$?

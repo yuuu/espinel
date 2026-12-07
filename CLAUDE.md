@@ -42,6 +42,21 @@ kept in a separate work log, not in this repository.
   build runs Ruby generators with, and `make deps`), and Spinel's host
   runtime archive for the host tests. Sets `SPINEL_DIR=/opt/spinel` and
   puts `spinel` on `PATH`.
+- What users get (README's Getting started and Releasing): the release
+  image, `docker/release.Dockerfile` on the development image (`BASE`),
+  with `main/`, `components/`, `packages/`, `examples/` and the top
+  `CMakeLists.txt` at `/opt/espinel` (`rake release:image`), and the
+  `espinel` gem in `cli/` (`cli/lib/espinel/cli.rb`), which builds with
+  the image tagged with its own version. It mounts a project at `/project`
+  and its dependencies at `/project-deps/<name>`, and runs `idf.py -C
+  /opt/espinel -B /project/build` with `SDKCONFIG` and a
+  `sdkconfig.defaults` of the project's own; flash and monitor run on the
+  host, as `rake flash` does. The image sets `IDF_COMPONENT_MANAGER=0`
+  (it would write `dependencies.lock` into `/opt/espinel`) and its own
+  entrypoint, which hides ESP-IDF's activation output. A `v<version>` tag
+  (the gem's) publishes both from CI's `publish` job; the `release` job
+  builds and runs projects with them on every push. A change to how a
+  build is invoked goes in both the Rakefile and the gem.
 - `lib/main.rb`: the Ruby entry point by default. Other files in `lib/` are
   reached with `require_relative`, which Spinel resolves at compile time.
   `tasks/<name>.rb` beside the entry point are programs of their own,
@@ -57,8 +72,10 @@ kept in a separate work log, not in this repository.
   C when the second's files are older).
 - A project's `spin.toml` (beside its `main.rb`) declares path dependencies,
   `name = { path = "..." }` under `[dependencies]`, relative to the project
-  (the Rakefile's `spin_path_dependencies`, a parser for that form only;
-  git and index sources are refused). A dependency's own `spin.toml` is
+  (`Espinel::SpinToml` in `cli/lib/espinel/spin_toml.rb`, shared by the
+  Rakefile and the gem, a parser for that form only; git and index sources
+  are refused). `main/CMakeLists.txt` refuses a dependency named as a
+  bundled package, for the gem, which does not know them. A dependency's own `spin.toml` is
   followed. Each is mounted read-only at `/ruby-deps<project's host
   path>/<name>`, and that directory goes to `idf.py` as `-DESPINEL_DEPS=`
   on every build (empty without dependencies), so the -I root names each
