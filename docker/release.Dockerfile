@@ -10,9 +10,10 @@ ARG VERSION=unreleased
 LABEL org.opencontainers.image.title="espinel" \
       org.opencontainers.image.description="Ruby on ESP32 SoCs, compiled ahead of time by Spinel" \
       org.opencontainers.image.source="https://github.com/yuuu/espinel" \
+      org.opencontainers.image.licenses="MIT" \
       org.opencontainers.image.version="${VERSION}"
 
-COPY CMakeLists.txt sdkconfig.defaults /opt/espinel/
+COPY CMakeLists.txt sdkconfig.defaults LICENSE THIRD_PARTY.md /opt/espinel/
 COPY main /opt/espinel/main
 COPY components /opt/espinel/components
 COPY packages /opt/espinel/packages

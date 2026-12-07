@@ -48,3 +48,8 @@ README for what each provides.
 `-C DIR` runs a command in another directory. A build keeps `build/`,
 `sdkconfig` and a compiler cache (`.ccache/`) in the project; `espinel new`
 lists them in `.gitignore`. `ESPINEL_IMAGE` names another image.
+
+## License
+
+MIT. The image also carries ESP-IDF (Apache-2.0), Spinel (MIT) and other
+software under their own licenses; see espinel's `THIRD_PARTY.md`.

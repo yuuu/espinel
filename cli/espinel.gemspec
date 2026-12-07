@@ -14,13 +14,14 @@ Gem::Specification.new do |spec|
     the host.
   TEXT
   spec.homepage = "https://github.com/yuuu/espinel"
+  spec.license = "MIT"
   spec.required_ruby_version = ">= 3.2"
   spec.metadata = {
     "source_code_uri" => "https://github.com/yuuu/espinel/tree/main/cli",
     "rubygems_mfa_required" => "true"
   }
 
-  spec.files = Dir["lib/**/*.rb", "exe/*", "README.md"]
+  spec.files = Dir["lib/**/*.rb", "exe/*", "README.md", "LICENSE"]
   spec.bindir = "exe"
   spec.executables = ["espinel"]
   spec.require_paths = ["lib"]

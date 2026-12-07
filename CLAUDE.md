@@ -57,6 +57,10 @@ kept in a separate work log, not in this repository.
   (the gem's) publishes both from CI's `publish` job; the `release` job
   builds and runs projects with them on every push. A change to how a
   build is invoked goes in both the Rakefile and the gem.
+- `LICENSE`: MIT. `cli/LICENSE` is a copy for the gem (a gem packs only
+  files under its own directory); change both. `THIRD_PARTY.md` lists what
+  else the image carries and where its terms are; the release image
+  copies both files to `/opt/espinel`.
 - `lib/main.rb`: the Ruby entry point by default. Other files in `lib/` are
   reached with `require_relative`, which Spinel resolves at compile time.
   `tasks/<name>.rb` beside the entry point are programs of their own,

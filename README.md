@@ -490,3 +490,9 @@ so `build/` and `sdkconfig` stay yours. `rake -T` lists the other tasks:
 with RuboCop on the host (`.rubocop.yml`: Layout and Lint cops only). `lint` checks
 the same without changing anything and fails on any difference; CI runs it
 on every pull request.
+
+## License
+
+MIT (`LICENSE`). The release image also carries ESP-IDF, Spinel and other
+software under their own licenses, and a firmware contains parts of
+ESP-IDF and Spinel's runtime: see `THIRD_PARTY.md`.
