@@ -39,7 +39,7 @@ endforeach()
 # The component itself is what stands in for the C library (one for the
 # whole process, shared by every VM), and the table of VMs. WHOLE_ARCHIVE:
 # its poll replaces ESP-IDF's.
-idf_component_register(SRCS port/sp_esp.c port/sp_esp_random.c vms.c
+idf_component_register(SRCS port/sp_esp.c vms.c
                        INCLUDE_DIRS port include ${SPINEL_LIB}
                        PRIV_INCLUDE_DIRS ${SPINEL_LIB}/regexp ${SPINEL_LIB}/regexp/shim
                        REQUIRES pthread lwip esp_hw_support heap esp_timer vfs

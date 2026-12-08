@@ -11,9 +11,6 @@
 #define MAIN_VM_STACK_SIZE (32 * 1024)
 #define MAIN_VM_PRIORITY   5
 
-/* /dev/urandom (components/spinel/port/sp_esp_random.c) */
-void sp_esp_random_init(void);
-
 /* stdin on the UART console. Without the UART driver the console's reads
    do not block: gets answered nil at once, as at end of file, and the next
    read never returned. With it a read blocks the task (other tasks run)
@@ -28,7 +25,6 @@ static void console_stdin(void) {
 
 void app_main(void) {
   console_stdin();
-  sp_esp_random_init();
   if (espinel_task_init() != 0) abort();
   /* the others start when a program asks (Task.new) */
   if (espinel_task_start(0, -1, MAIN_VM_PRIORITY, MAIN_VM_STACK_SIZE) != 0) printf("could not start the main VM\n");

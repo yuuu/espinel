@@ -182,9 +182,11 @@ kept in a separate work log, not in this repository.
     reports the console writable, and Spinel polls before each write to
     `$stderr`.
   - `port/sp_esp_config.h`: `-include`d into the runtime and the generated
-    C. Holds `SP_NO_SIGNALS` and the shrunken static table sizes
-    (`SP_GC_STACK_MAX` and others). Both halves of the program must see the
-    same values, which is why it is a PUBLIC compile option.
+    C. Holds `SP_NO_SIGNALS`, `SP_HAVE_GETENTROPY` (SecureRandom from
+    the chip's RNG) and the shrunken static table and pool sizes
+    (`SP_GC_STACK_MAX`, `SP_POOL_DEFAULT_MAX` and others). Both halves
+    of the program must see the same values, which is why it is a PUBLIC
+    compile option.
 
 The model for all of this is Spinel's own wasm32-wasi port
 (`../spinel/lib/wasi/`, `docs/wasm.md`): read it before adding a stand-in.
