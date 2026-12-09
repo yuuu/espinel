@@ -4,6 +4,39 @@ An ESP-IDF project that runs Ruby programs compiled ahead of time by
 [Spinel](https://github.com/yuuu/spinel) on ESP32 SoCs. The ESP32-S3 is the
 one it has been run on; the others are being brought up (see Targets).
 
+## Getting started
+
+To write programs with espinel, install the `espinel` gem, the command
+in [`cli/`](cli/README.md). It builds a project of your own (a directory
+with a `main.rb`) in the release image, `ghcr.io/yuuu/espinel:<version>`,
+which carries ESP-IDF, Spinel and espinel itself, and flashes the board
+from the host. It needs Docker and Ruby, and no checkout of this
+repository or of Spinel.
+
+```sh
+gem install espinel
+espinel new hello --example hello
+cd hello
+espinel qemu            # build and run it on an emulated ESP32-S3
+espinel flash monitor   # or on a board attached over USB
+```
+
+The rest of this README is about working on espinel itself, in this
+repository; the packages, examples, tasks and networking it describes
+apply to a project of your own too.
+
+## Releasing
+
+A tag `v<version>` (the gem's, `cli/lib/espinel/version.rb`) publishes
+the release image (`docker/release.Dockerfile`: the development image
+with `main/`, `components/`, `packages/` and `examples/` at
+`/opt/espinel`) as `ghcr.io/yuuu/espinel:<version>` and `latest`, and the
+gem to RubyGems, once every CI job has passed (the `publish` job). The
+gem builds with the image of its own version, so the two are one release.
+`rake release:image` builds the release image locally on the development
+image; `ESPINEL_IMAGE=<it> ruby cli/exe/espinel ...` tries the command on
+it.
+
 ## Requirements
 
 - Docker
@@ -457,3 +490,9 @@ so `build/` and `sdkconfig` stay yours. `rake -T` lists the other tasks:
 with RuboCop on the host (`.rubocop.yml`: Layout and Lint cops only). `lint` checks
 the same without changing anything and fails on any difference; CI runs it
 on every pull request.
+
+## License
+
+MIT (`LICENSE`). The release image also carries ESP-IDF, Spinel and other
+software under their own licenses, and a firmware contains parts of
+ESP-IDF and Spinel's runtime: see `THIRD_PARTY.md`.

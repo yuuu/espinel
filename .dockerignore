@@ -1,0 +1,12 @@
+# Neither image copies a build output, a cache or a local config into
+# itself; keep them out of the build context.
+.git
+.claude
+.ccache
+build
+build-test
+build-host-test
+sdkconfig
+sdkconfig.old
+examples/*/config.rb
+.spinel-checkout
