@@ -34,4 +34,20 @@
    overflows. It grows by realloc from here. */
 #define SP_GC_MARK_STACK_MAX 1024   /* initial GC mark stack: 4 KB (64 K entries) */
 
+/* With the slab allocator off (mmap fails), every class keeps the objects
+   a sweep frees on a free list of its own, up to this many each. At
+   Spinel's million, dead objects stayed shaped for their class for good:
+   memory GC.start freed never came back to the heap. A short list keeps
+   the reuse and gives the rest back. */
+#define SP_POOL_DEFAULT_MAX 64L     /* per-class free list (1048576) */
+
+/* SecureRandom and Random.urandom read getentropy rather than
+   /dev/urandom, which ESP-IDF does not have. ESP-IDF's getentropy is
+   getrandom over esp_fill_random, the chip's random number generator: a
+   true random source while Wi-Fi or Bluetooth runs, or while the
+   bootloader's entropy source is on, otherwise a pseudo-random generator
+   (ESP-IDF's "Random Number Generation"). Kernel#rand is seeded from
+   esp_random by each VM (vm/vm_entry.c). */
+#define SP_HAVE_GETENTROPY 1
+
 #endif
