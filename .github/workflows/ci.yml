@@ -322,7 +322,11 @@ jobs:
           docker push "$IMAGE:$VERSION"
           docker push "$IMAGE:latest"
 
-      - uses: rubygems/configure-rubygems-credentials@v1.0.0
+      - uses: rubygems/configure-rubygems-credentials@v2.2.0
+        with:
+          # RubyGems.org account that owns the gem; needed for the very first
+          # release, which goes through a pending trusted publisher.
+          owner: "161388"
 
       - name: Push the gem
         env:
