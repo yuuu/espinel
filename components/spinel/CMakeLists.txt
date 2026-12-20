@@ -21,7 +21,7 @@ set(SPINEL_RT_MEMBERS
   sp_alloc sp_dtoa sp_marshal sp_format sp_format_nf sp_string sp_inspect
   sp_poly_cold sp_array sp_str sp_str_cold sp_str_crypt sp_hash sp_proc sp_exc
   sp_re sp_random sp_fiber sp_sched sp_io sp_iobuffer sp_cold sp_enum_str
-  sp_process sp_process_status sp_rtclass sp_dsend)
+  sp_process sp_process_status sp_rtclass sp_dsend sp_core_methods)
 set(SPINEL_RE_SRCS re_compile re_exec re_utf8 unicase re_spinel)
 
 # The runtime, built into an archive of its own that the app does not link:
