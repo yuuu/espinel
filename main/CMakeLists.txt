@@ -77,8 +77,8 @@ endif()
 idf_component_register(SRCS main.c ${VM_TABLE_C} ${VM_OBJS} ${PACKAGE_C_SRCS}
                        PRIV_REQUIRES ${MAIN_REQUIRES})
 
-# Generated C: Spinel's warning policy, its main renamed (vm_entry.c calls
-# it), and the stack check's hooks
+# Generated C: Spinel's warning policy, its main renamed (the spinel
+# component's vm/vm.c calls it), and the stack check's hooks
 set(RUBY_C_OPTIONS -O2 -w -Dmain=spinel_main)
 if(CONFIG_ESPINEL_STACK_CHECK)
   list(APPEND RUBY_C_OPTIONS -finstrument-functions
@@ -99,8 +99,8 @@ foreach(sec .text .literal .rodata .data .bss .sdata .sbss .srodata .tbss .tdata
 endforeach()
 
 # vm_<name>.o: the program's C, the VM's own side (the spinel component's
-# vm/: espinel_vm_entry, whole, and the espinel_vm_support members it
-# needs) and the runtime members they use, with every symbol made local
+# vm/vm.c, espinel_vm_entry, whole), the espinel_vm_support members it
+# needs and the runtime members they use, with every symbol made local
 # but espinel_vm_<name>_run, so no two VMs share Spinel's globals
 function(espinel_add_vm vm src)
   set(c ${CMAKE_CURRENT_BINARY_DIR}/vm_${vm}.c)

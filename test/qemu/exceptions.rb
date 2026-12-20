@@ -1,6 +1,6 @@
 # raise, rescue, ensure, retry, custom exceptions, catch/throw, and
 # SystemStackError from a recursion that would overrun the Ruby task's
-# stack (components/spinel/vm/stack_check.c).
+# stack (components/spinel/vm/vm.c).
 class AppError < StandardError
   def initialize(msg = "app failed") = super
 end

@@ -7,8 +7,9 @@
 # Its C, by how it is linked:
 # - once for the whole firmware, the component itself: port/ and vms.c
 #   (the table of VMs, include/espinel_vm.h)
-# - into each VM's object (main/CMakeLists.txt's espinel_add_vm): vm/
-#   (espinel_vm_entry, espinel_vm_support) and the runtime (espinel_rt)
+# - into each VM's object (main/CMakeLists.txt's espinel_add_vm): vm/vm.c
+#   (espinel_vm_entry), Spinel's packages' C (espinel_vm_support) and the
+#   runtime (espinel_rt)
 set(SPINEL_DIR $ENV{SPINEL_DIR})
 if(NOT SPINEL_DIR)
   message(FATAL_ERROR "SPINEL_DIR is not set (the Docker image sets it)")
@@ -27,8 +28,7 @@ set(SPINEL_RE_SRCS re_compile re_exec re_utf8 unicase re_spinel)
 # The runtime, built into an archive of its own that the app does not link:
 # every Ruby VM takes the members it needs from it into an object of its own
 # (main/CMakeLists.txt), so each VM has its own copy of Spinel's globals.
-# sp_esp_gc.c reads and sets those globals, so it goes with them.
-set(rt_srcs port/sp_esp_gc.c)
+set(rt_srcs)
 foreach(m ${SPINEL_RT_MEMBERS})
   list(APPEND rt_srcs ${SPINEL_LIB}/${m}.c)
 endforeach()
@@ -72,25 +72,24 @@ target_include_directories(espinel_rt BEFORE PRIVATE port include ${SPINEL_LIB}
 target_compile_options(espinel_rt PRIVATE -Os -Wno-all -w)
 
 # What each VM takes its own copy of besides the runtime, as the archive
-# members it needs: C that calls the runtime (the stack check, Spinel's
-# bundled packages)
+# members it needs: C that calls the runtime (Spinel's bundled packages)
 set(SPINEL_PACKAGES ${SPINEL_DIR}/packages)
 set(SPINEL_PACKAGE_C_SRCS
   ${SPINEL_PACKAGES}/json/sp_json.c
   ${SPINEL_PACKAGES}/stringio/sp_stringio.c
   ${SPINEL_PACKAGES}/strscan/sp_strscan.c
   ${SPINEL_PACKAGES}/base64/sp_base64.c)
-add_library(espinel_vm_support STATIC vm/stack_check.c ${SPINEL_PACKAGE_C_SRCS})
-target_link_libraries(espinel_vm_support PRIVATE ${COMPONENT_LIB} idf::freertos)
+add_library(espinel_vm_support STATIC ${SPINEL_PACKAGE_C_SRCS})
+target_link_libraries(espinel_vm_support PRIVATE ${COMPONENT_LIB})
 target_include_directories(espinel_vm_support PRIVATE ${SPINEL_PACKAGES}/json ${SPINEL_PACKAGES}/stringio)
 set_source_files_properties(${SPINEL_PACKAGE_C_SRCS} PROPERTIES COMPILE_OPTIONS "-O2;-w")
 
 # The VM's own side, compiled into every VM's object whole, as it defines
 # malloc, exit and atexit for the VM, which no archive lookup would pull
-# in: espinel_add_vm links this, and each VM compiles the sources with its
-# own ESPINEL_VM_RUN. Never in the component's SRCS: there they would take
+# in: espinel_add_vm links this, and each VM compiles the source with its
+# own ESPINEL_VM_RUN. It reads and sets Spinel's globals (the GC's budget),
+# so it goes with them. Never in the component's SRCS: there it would take
 # malloc and exit over for the whole firmware.
 add_library(espinel_vm_entry INTERFACE)
-target_sources(espinel_vm_entry INTERFACE ${CMAKE_CURRENT_LIST_DIR}/vm/vm_entry.c
-               ${CMAKE_CURRENT_LIST_DIR}/vm/vm_exit.c ${CMAKE_CURRENT_LIST_DIR}/vm/vm_alloc.c)
+target_sources(espinel_vm_entry INTERFACE ${CMAKE_CURRENT_LIST_DIR}/vm/vm.c)
 target_link_libraries(espinel_vm_entry INTERFACE ${COMPONENT_LIB} idf::freertos idf::esp_hw_support)

@@ -47,7 +47,7 @@
    true random source while Wi-Fi or Bluetooth runs, or while the
    bootloader's entropy source is on, otherwise a pseudo-random generator
    (ESP-IDF's "Random Number Generation"). Kernel#rand is seeded from
-   esp_random by each VM (vm/vm_entry.c). */
+   esp_random by each VM (vm/vm.c). */
 #define SP_HAVE_GETENTROPY 1
 
 #endif
