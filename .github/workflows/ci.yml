@@ -1,10 +1,10 @@
 # Checks the C and Ruby format (rake lint), builds the development image
 # once (kept in GHCR, tagged by the Spinel commit and the Dockerfile), the
 # firmware for lib/main.rb, every example and test/path_deps/app with it,
-# and runs the host tests (test/host/) and test/qemu/*.rb under QEMU (rake
-# test:qemu) in it. The release image (docker/release.Dockerfile) is built
-# on it, and the espinel gem (cli/) builds and runs projects with it as a
-# user would; a v<version> tag publishes both once every job has passed.
+# and runs the host tests (test/host/), the simulator's (test/sim/) and
+# test/qemu/*.rb under QEMU (rake test:qemu) in it. The release image
+# (docker/release.Dockerfile) is built on it, and the espinel gem (cli/)
+# builds and runs projects with it as a user would; a v<version> tag publishes both once every job has passed.
 name: ci
 
 on:
@@ -146,6 +146,9 @@ jobs:
       - name: Run the host tests
         run: bundle exec rake test:host
 
+      - name: Run the simulator's tests
+        run: bundle exec rake test:sim
+
   qemu:
     needs: image
     runs-on: ubuntu-latest
@@ -270,6 +273,13 @@ jobs:
           cp -R test/path_deps "$RUNNER_TEMP/path_deps"
           espinel -C "$RUNNER_TEMP/path_deps/app" qemu 30 | tee "$RUNNER_TEMP/path_deps.log"
           grep -q "^spinel_main returned 0" "$RUNNER_TEMP/path_deps.log"
+
+      - name: Run an example on the simulator
+        run: |
+          espinel new "$RUNNER_TEMP/blink" --example blink
+          espinel -C "$RUNNER_TEMP/blink" sim --virtual-time --time 1.2 --trace - | tee "$RUNNER_TEMP/blink.log"
+          grep -q "GPIO21 (LED) -> HIGH" "$RUNNER_TEMP/blink.log"
+          grep -q "^blink 1$" "$RUNNER_TEMP/blink.log"
 
   # A v<version> tag: the release image as ghcr.io/<owner>/espinel:<version>
   # (and latest), and the gem on RubyGems (trusted publishing, from the

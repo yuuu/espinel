@@ -1,0 +1,12 @@
+boot
+[sim   0.000000] GPIO21 (LED) setup OUT
+[sim   0.000000] GPIO21 (LED) -> LOW
+[sim   1.000000] reset
+boot
+[sim   1.000000] GPIO21 (LED) setup OUT
+[sim   1.000000] GPIO21 (LED) -> LOW
+[sim   2.000000] reset
+boot
+[sim   2.000000] GPIO21 (LED) setup OUT
+[sim   2.000000] GPIO21 (LED) -> LOW
+[sim   2.500000] stopped at the time limit

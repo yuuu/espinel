@@ -1,0 +1,9 @@
+[sim   0.000000] GPIO21 (LED) setup OUT
+[sim   0.000000] GPIO21 (LED) -> LOW
+[sim   0.500000] GPIO21 (LED) -> HIGH
+blink 1
+[sim   1.000000] GPIO21 (LED) -> LOW
+[sim   1.500000] GPIO21 (LED) -> HIGH
+blink 2
+[sim   2.000000] GPIO21 (LED) -> LOW
+[sim   2.200000] stopped at the time limit

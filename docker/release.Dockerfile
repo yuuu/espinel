@@ -18,6 +18,8 @@ COPY main /opt/espinel/main
 COPY components /opt/espinel/components
 COPY packages /opt/espinel/packages
 COPY examples /opt/espinel/examples
+COPY sim /opt/espinel/sim
+COPY tools/sim.rb /opt/espinel/tools/sim.rb
 RUN rm -f /opt/espinel/examples/*/config.rb \
  && echo "${VERSION}" > /opt/espinel/VERSION
 

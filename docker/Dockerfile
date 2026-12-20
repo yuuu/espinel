@@ -22,6 +22,19 @@ RUN cd /opt/spinel && rm -rf build bin spinel lib/*.a packages/*/build \
  && make -C /opt/spinel -j"$(nproc)" bin/spinel lib/spinel_rt_responds_generated.h lib/libspinel_rt.a \
  && /opt/spinel/bin/spinel --version
 
+# The simulator (rake sim) builds programs for the host. On amd64 it builds
+# them for i386, whose Integer is 32-bit as the ESP32's is: Spinel finds its
+# runtime beside its own binary, so /opt/spinel-i686 is a copy whose runtime
+# is built with `cc -m32` (gcc-multilib). Elsewhere it has no such copy and
+# builds 64-bit programs.
+RUN if [ "$(dpkg --print-architecture)" = amd64 ]; then \
+      apt-get update && apt-get install -y --no-install-recommends gcc-multilib \
+      && rm -rf /var/lib/apt/lists/* \
+      && cp -a /opt/spinel /opt/spinel-i686 && cd /opt/spinel-i686 \
+      && rm -f lib/*.a build/*.o build/regexp/*.o \
+      && make -j"$(nproc)" CC="cc -m32" lib/libspinel_rt.a; \
+    fi
+
 ENV SPINEL_DIR=/opt/spinel \
     PATH=/opt/spinel/bin:$PATH
 WORKDIR /project

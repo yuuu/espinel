@@ -1,4 +1,4 @@
-# Our own C: main/, components/spinel/port/, packages/ (rake format, rake lint).
+# Our own C: main/, components/spinel/port/, packages/, sim/ (rake format, rake lint).
 # Tuned to the style already here: 2-space indents, K&R braces, short
 # functions, ifs and case labels kept on one line, comments left as written.
 BasedOnStyle: LLVM

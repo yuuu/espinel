@@ -29,8 +29,8 @@ apply to a project of your own too.
 
 A tag `v<version>` (the gem's, `cli/lib/espinel/version.rb`) publishes
 the release image (`docker/release.Dockerfile`: the development image
-with `main/`, `components/`, `packages/` and `examples/` at
-`/opt/espinel`) as `ghcr.io/yuuu/espinel:<version>` and `latest`, and the
+with `main/`, `components/`, `packages/`, `examples/` and the simulator
+(`sim/`, `tools/sim.rb`) at `/opt/espinel`) as `ghcr.io/yuuu/espinel:<version>` and `latest`, and the
 gem to RubyGems, once every CI job has passed (the `publish` job). The
 gem builds with the image of its own version, so the two are one release.
 `rake release:image` builds the release image locally on the development
@@ -51,12 +51,14 @@ bundle install
 bundle exec rake image   # build the development image (ESP-IDF v6.1 plus Spinel)
 bundle exec rake build   # build the firmware
 bundle exec rake qemu    # build and run it under QEMU
-bundle exec rake test      # run the host tests, then the QEMU tests (see Tests)
+bundle exec rake sim     # run it on the simulator, built for the host (see Simulator)
+bundle exec rake test      # run the host, simulator and QEMU tests (see Tests)
 bundle exec rake test:host # run test/host/*_test.rb, compiled for the container
+bundle exec rake test:sim  # run test/sim/*.rb on the simulator against their snapshots
 bundle exec rake test:qemu # run test/qemu/*.rb under QEMU against their snapshots
 bundle exec rake flash   # build and write it to a board over USB
 bundle exec rake monitor # reset the board and show its console
-bundle exec rake clean   # remove build/, build-test/ and build-host-test/
+bundle exec rake clean   # remove build/, build-sim/, build-test/ and build-host-test/
 ```
 
 Rebuild the image (`rake image`) whenever the Spinel checkout changes.
@@ -84,10 +86,63 @@ monitor, Ctrl-] quits and Ctrl-T Ctrl-R resets the board. The console is
 UART0 with USB Serial/JTAG as a secondary, output-only console, so the
 board's output reaches USB but input from it does not reach the program.
 
+## Simulator
+
+`rake sim` runs a program on the host instead of the chip: Spinel builds
+it for the container's gcc, and the packages' ESP-IDF C is replaced by
+`sim/`, which models a Seeed Studio XIAO ESP32S3's pins. There is no
+firmware to build or flash, so a change runs a second or two after it is
+made. `PROJECT=` chooses the program as for `rake build`; the gem's
+`espinel sim` is the same.
+
+```sh
+bundle exec rake sim PROJECT=examples/blink VIRTUAL_TIME=1 SIM_TIME=1.2
+```
+
+```
+[sim   0.000000] GPIO21 (LED) setup OUT
+[sim   0.000000] GPIO21 (LED) -> LOW
+[sim   0.500000] GPIO21 (LED) -> HIGH
+blink 1
+[sim   1.000000] GPIO21 (LED) -> LOW
+[sim   1.200000] stopped at the time limit
+```
+
+- What the program writes to a pin goes to the trace, on stderr; `TRACE=-`
+  puts it on stdout, in order with the program's output, `TRACE=off` drops
+  it, and `TRACE=<file>` writes it there.
+- `INPUTS=<file>` drives input pins: lines of `<seconds> <pin> <low|high>`
+  (`#` starts a comment), where a pin is `D0`-`D10`, `LED`, `GPIO<n>` or a
+  number. A pin nothing drives reads its pull (a floating one reads 0); an
+  `IN_OUT` pin reads back what it wrote, an `OUT` pin reads 0.
+
+  ```
+  0.12 D1 low    # the button on D1 is pressed
+  0.20 D1 high   # and released
+  ```
+- `VIRTUAL_TIME=1`: time passes only when the program sleeps
+  (`Machine.sleep`, `Kernel#sleep`), and at once; `Process.clock_gettime`
+  keeps to the same clock. A busy-wait on a pin moves it 1 us a read
+  after its first 100, so it sees the inputs. Without it the simulation
+  runs on the wall clock.
+- `SIM_TIME=<seconds>` stops the program after that much of the
+  simulation's time.
+- `Machine.reset` starts the program again; the simulation's clock goes
+  on.
+
+The simulator has the `gpio` and `machine` packages; a program that
+requires another package does not link, and `rake sim` names the package.
+On amd64 the program is built for i386 (the image's `/opt/spinel-i686`, a
+copy of Spinel with its runtime built by `cc -m32`), so its Integer is
+32-bit as on the chip; on arm64 it is 64-bit, and `rake sim` says so. The
+heap, the stack, the flash size and the speed are the host's, not the
+chip's: check a program that runs here on the board or under QEMU too.
+
 ## Tests
 
-`rake test` runs both kinds below, the host tests first; `TESTS=` goes to
-`rake test:host` or `rake test:qemu`, which name tests differently.
+`rake test` runs the three kinds below, the host tests first, then the
+simulator's, then QEMU's; `TESTS=` goes to `rake test:host`, `rake
+test:sim` or `rake test:qemu`, which name tests differently.
 
 ### On the host
 
@@ -104,6 +159,23 @@ packets and keep-alive, and what the peripheral packages hand ESP-IDF and
 make of its errors. The tests compile in parallel, each in 5 to 10
 seconds. GitHub Actions runs them on every pull request (the `unit`
 job).
+
+### On the simulator
+
+`rake test:sim` runs every `test/sim/*.rb` on the simulator with virtual
+time, and compares what it prints, with the pins' trace (`TRACE=-`), with
+`test/sim/<name>.rb.expected`. `test/sim/<name>.inputs`, when there is
+one, drives the test's input pins, and a `# sim-time: <seconds>` line
+stops it after that much time (10 seconds without one). A test fails when
+its output differs, its exit status is not 0 or it does not build.
+
+```sh
+bundle exec rake test:sim                                 # every test
+bundle exec rake test:sim TESTS='test/sim/button.rb'      # some
+bundle exec rake test:sim TESTS='test/sim/new.rb' REGEN=1 # write the snapshot
+```
+
+GitHub Actions runs them with the host tests (the `unit` job).
 
 ### Under QEMU
 
@@ -479,14 +551,16 @@ so `build/` and `sdkconfig` stay yours. `rake -T` lists the other tasks:
 | `rake size` | show the firmware's memory usage |
 | `rake menuconfig` | open menuconfig |
 | `rake c` | print the C that Spinel generates for `lib/main.rb` |
+| `rake sim` | run the program on the simulator (see Simulator) |
 | `rake test:host` | run the host tests (see Tests) |
+| `rake test:sim` | run the simulator's tests (see Tests) |
 | `rake test:qemu` | run the QEMU tests (see Tests) |
 | `rake addr2line ADDRS='0x... 0x...'` | decode a backtrace |
 | `rake shell` | open a shell in the container |
 | `rake exec CMD='...'` | run a command in the container |
 
 `format` rewrites our C (`main/`, `components/spinel/port/`, `packages/`,
-`test/`) to `.clang-format` with the image's clang-format, and corrects the Ruby
+`sim/`, `test/`) to `.clang-format` with the image's clang-format, and corrects the Ruby
 with RuboCop on the host (`.rubocop.yml`: Layout and Lint cops only). `lint` checks
 the same without changing anything and fails on any difference; CI runs it
 on every pull request.

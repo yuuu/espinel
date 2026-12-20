@@ -132,9 +132,9 @@ task "build:all" do
   end
 end
 
-desc "Remove the build directories (build/, and build-test/ and build-host-test/ of the tests)"
+desc "Remove the build directories (build/, build-sim/ of the simulator, and build-test/ and build-host-test/ of the tests)"
 task :clean do
-  rm_rf %w[build build-test build-host-test]
+  rm_rf %w[build build-sim build-test build-host-test]
 end
 
 desc "Remove the build directory and the generated sdkconfig"
@@ -148,7 +148,7 @@ end
 CLANG_FORMAT = "clang-format-20"
 
 def own_c_files
-  Dir["{main,components/spinel/port,packages,test}/**/*.{c,h}"].sort
+  Dir["{main,components/spinel/port,packages,sim,test}/**/*.{c,h}"].sort
 end
 
 desc "Format our C (clang-format) and Ruby (RuboCop's Layout and Lint corrections)"
@@ -230,6 +230,27 @@ rescue EspFlash::Error => e
   abort "Error: #{e.message}"
 end
 
+# A host file the container sees: under this checkout or under the project
+def container_path(path, what)
+  path = File.expand_path(path, Rake.original_dir)
+  return path.sub(__dir__, "/project") if path.start_with?("#{__dir__}/")
+  return path.sub(ruby_project, outside_mount) if outside_project? && path.start_with?("#{ruby_project}/")
+
+  abort "#{what} #{path} is outside this checkout and the project, which the container cannot see"
+end
+
+desc "Run lib/main.rb (or PROJECT=<dir>) on the simulator, built for this host (VIRTUAL_TIME=1, SIM_TIME=seconds, INPUTS=file, TRACE=stderr|-|off|file)"
+task :sim do
+  args = []
+  args << "--virtual-time" unless ENV["VIRTUAL_TIME"].to_s.empty? || ENV["VIRTUAL_TIME"] == "0"
+  args.push("--time", ENV["SIM_TIME"]) unless ENV["SIM_TIME"].to_s.empty?
+  args.push("--inputs", container_path(ENV["INPUTS"], "INPUTS")) unless ENV["INPUTS"].to_s.empty?
+  trace = ENV["TRACE"].to_s
+  args.push("--trace", %w[stderr - stdout off].include?(trace) ? trace : container_path(trace, "TRACE")) unless trace.empty?
+  args.push("-I", deps_root) if deps_root
+  container "ruby", "tools/sim.rb", *args, ruby_main
+end
+
 desc "Show the firmware's memory usage"
 task :size do
   container "idf.py", "size"
@@ -254,6 +275,12 @@ namespace :test do
   task :host do
     container "ruby", "tools/host_test.rb", *ENV["TESTS"].to_s.split(/[\s,]+/)
   end
+
+  desc "Run test/sim/*.rb on the simulator against their .expected snapshots (TESTS='test/sim/a.rb ...' for some, REGEN=1 to write the snapshots)"
+  task :sim do
+    args = ENV["REGEN"] == "1" ? ["--regen"] : []
+    container "ruby", "tools/sim_test.rb", *args, *ENV.fetch("TESTS", "").split
+  end
 end
 
 desc "Decode backtrace addresses: rake addr2line ADDRS='0x4200760a 0x4202c085'"
@@ -275,10 +302,11 @@ task :exec do
   container "bash", "-c", cmd
 end
 
-desc "Run the host tests, then the QEMU tests (rake test:host, rake test:qemu)"
+desc "Run the host tests, the simulator's tests, then the QEMU tests (rake test:host, rake test:sim, rake test:qemu)"
 task :test do
-  # The two read TESTS differently (a name, a path), so it picks from one
-  ENV["TESTS"].to_s.empty? or abort "TESTS selects tests of one kind: use rake test:host or rake test:qemu"
+  # They read TESTS differently (a name, a path), so it picks from one
+  ENV["TESTS"].to_s.empty? or abort "TESTS selects tests of one kind: use rake test:host, rake test:sim or rake test:qemu"
   Rake::Task["test:host"].invoke
+  Rake::Task["test:sim"].invoke
   Rake::Task["test:qemu"].invoke
 end

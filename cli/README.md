@@ -14,6 +14,7 @@ gem install espinel
 espinel new hello            # a main.rb, or --example NAME (espinel examples)
 cd hello
 espinel qemu                 # build and run it on an emulated ESP32-S3
+espinel sim --virtual-time   # or on the simulator, built for this host
 espinel flash monitor        # build, write it to the attached board, show its console
 ```
 
@@ -37,6 +38,7 @@ README for what each provides.
 | `espinel build [--target SOC]` | build the firmware into `build/` |
 | `espinel set-target SOC` | choose the SoC (regenerates `sdkconfig`, empties `build/`) |
 | `espinel qemu [SECONDS]` | build and run it under QEMU (15 seconds by default) |
+| `espinel sim [--virtual-time] [--time S] [--inputs FILE] [--trace DEST] [-- ARGS]` | run it on the simulator, built for this host (`gpio` and `machine` only; see espinel's README) |
 | `espinel flash [monitor] [--port P] [--baud B]` | build and write it to the board |
 | `espinel monitor [--port P] [--no-reset]` | reset the board and show its console (Ctrl-] quits, Ctrl-T Ctrl-R resets) |
 | `espinel size`, `menuconfig`, `clean` | ESP-IDF's, on the project |

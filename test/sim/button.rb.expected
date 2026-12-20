@@ -1,0 +1,15 @@
+[sim   0.000000] GPIO2 (D1) setup IN PULL_UP
+[sim   0.000000] GPIO4 (D3) setup IN
+[sim   0.000000] GPIO5 (D4) setup IN PULL_DOWN
+pulled up 1, floating 0, pulled down 0
+[sim   0.000000] GPIO3 (D2) setup IN_OUT
+[sim   0.000000] GPIO3 (D2) -> HIGH
+[sim   0.000000] GPIO7 (D8) setup OUT
+[sim   0.000000] GPIO7 (D8) -> HIGH
+IN_OUT reads back 1; OUT reads 0
+[sim   0.120000] GPIO2 (D1) <- LOW (input)
+pressed after 120 ms
+[sim   0.200000] GPIO2 (D1) <- HIGH (input)
+after sleep 0.1: 1, at 220 ms
+Machine.sleep(1.4) answers 1
+GPIO22: setup failed (esp_err_t 258)

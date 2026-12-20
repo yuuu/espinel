@@ -31,7 +31,7 @@ kept in a separate work log, not in this repository.
   They read the chip, images and baud rate from `build/flasher_args.json`
   and `build/project_description.json`. Fix the gem there, not here.
 - `rake format` / `rake lint`: the image's clang-format-20 (Ubuntu
-  24.04's package, installed by the Dockerfile) on our C (`main/`, `components/spinel/port/`, `packages/`, `test/`;
+  24.04's package, installed by the Dockerfile) on our C (`main/`, `components/spinel/port/`, `packages/`, `sim/`, `test/`;
   `.clang-format`) and RuboCop on the host on the Ruby (`.rubocop.yml`, Layout and
   Lint only: Style rewrites can produce Ruby Spinel rejects). CI fails on
   any difference, so run `rake format` before committing. Keep a block
@@ -40,12 +40,15 @@ kept in a separate work log, not in this repository.
 - `docker/Dockerfile`: `espressif/idf:v6.1` (QEMU included) plus Spinel
   built from the `spinel` build context (with the prism gem, which Spinel's
   build runs Ruby generators with, and `make deps`), and Spinel's host
-  runtime archive for the host tests. Sets `SPINEL_DIR=/opt/spinel` and
+  runtime archive for the host tests and the simulator. On amd64 also
+  `/opt/spinel-i686`, a copy whose runtime is built with `cc -m32`
+  (gcc-multilib), for the simulator's 32-bit programs: Spinel finds its
+  runtime beside its own binary. Sets `SPINEL_DIR=/opt/spinel` and
   puts `spinel` on `PATH`.
 - What users get (README's Getting started and Releasing): the release
   image, `docker/release.Dockerfile` on the development image (`BASE`),
-  with `main/`, `components/`, `packages/`, `examples/` and the top
-  `CMakeLists.txt` at `/opt/espinel` (`rake release:image`), and the
+  with `main/`, `components/`, `packages/`, `examples/`, `sim/`,
+  `tools/sim.rb` and the top `CMakeLists.txt` at `/opt/espinel` (`rake release:image`), and the
   `espinel` gem in `cli/` (`cli/lib/espinel/cli.rb`), which builds with
   the image tagged with its own version. It mounts a project at `/project`
   and its dependencies at `/project-deps/<name>`, and runs `idf.py -C
@@ -133,6 +136,27 @@ kept in a separate work log, not in this repository.
   runtime (`lib/libspinel_rt.a`) for these alone. The host's Integers are
   64-bit, the ESP32's 32-bit; MQTT's clock is `Net::MQTT.now`, which a test
   redefines.
+- `sim/`: the simulator (`rake sim`, the gem's `espinel sim`), run by
+  `tools/sim.rb` in the container. A program is Spinel's host build of it
+  (`spinel -I packages ... --link build-sim/espinel_sim{32,64}.o`), with
+  `sim/<pkg>_sim.c` (the package's `espinel_*` functions) in place of the
+  package's ESP-IDF C; only `gpio` and `machine` have one, and a link
+  error naming another package's `espinel_*` is reported as not simulated.
+  `sim/sim.c` keeps the clock, the trace (`[sim <seconds>] ...`), the
+  inputs and a XIAO ESP32S3's pins, configured by `ESPINEL_SIM_*`
+  variables (ARGV is the program's), and with virtual time its
+  `nanosleep` and `clock_gettime` take libc's place, so `Kernel#sleep` and
+  `Process.clock_gettime` follow it (`-D_TIME_BITS=64` gives them glibc's
+  `__nanosleep64`/`__clock_gettime64` names in a 32-bit build, as Spinel
+  compiles the program). The sim C is one `cc -r` object, linked whole for
+  that reason. `Machine.reset` re-execs the program with
+  `ESPINEL_SIM_EPOCH`, the time so far. With `/opt/spinel-i686`
+  (`SPINEL_I686_DIR`) it builds with `--cc='cc -m32'` for a 32-bit
+  Integer; without it (arm64), 64-bit, with a warning. A new simulated
+  package keeps ESP-IDF's values as `test/host/stubs/` do. `test/sim/*.rb`
+  (`rake test:sim`, `tools/sim_test.rb`): virtual time, the trace on
+  stdout, compared with `<name>.rb.expected`; `<name>.inputs` drives the
+  pins, `# sim-time: <s>` the limit (10 s).
 - `test/qemu/*.rb`: tests, each built as the entry point (`-DESPINEL_MAIN`,
   as `PROJECT=` does) and run under QEMU by `rake test:qemu`
   (`tools/qemu_test.rb`, run in the container), which diffs the output with
@@ -146,7 +170,7 @@ kept in a separate work log, not in this repository.
   less ESP-IDF's log lines, is what is compared, and QEMU is stopped on the
   second marker, a panic or a reboot. CI: the `qemu` job of
   `.github/workflows/ci.yml`. `rake test` runs `test:host`, then
-  `test:qemu`; it refuses `TESTS`, which the two read differently.
+  `test:sim`, then `test:qemu`; it refuses `TESTS`, which they read differently.
 - `main/`: the application. It compiles every program, the entry point
   (`ESPINEL_MAIN`) and each `tasks/<name>.rb` beside it, to C at build
   time (`spinel -I packages ... -c --cc=<target gcc>`), and links each

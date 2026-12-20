@@ -58,6 +58,8 @@ module Espinel
         size                      show the firmware's memory usage
         menuconfig                change sdkconfig
         c [TASK]                  print the C Spinel generates for main.rb (or tasks/TASK.rb)
+        sim [options] [-- ARGS]   run main.rb on the simulator, built for this host
+                                  (espinel sim --help for its options)
         addr2line ADDR...         decode a backtrace
         clean                     remove build/
         shell                     open a shell in the image, the project at #{PROJECT_MOUNT}
@@ -94,6 +96,7 @@ module Espinel
       when "size" then build_args { container_run([*idf, "size"]) }
       when "menuconfig" then build_args { container_run([*idf, "menuconfig"], tty: true) }
       when "c" then cmd_c(argv)
+      when "sim" then cmd_sim(argv)
       when "addr2line" then cmd_addr2line(argv)
       when "clean" then FileUtils.rm_rf(File.join(project, "build"))
       when "shell" then container_run(["bash"], tty: true)
@@ -240,6 +243,35 @@ module Espinel
       includes = ["-I", "#{ESPINEL_DIR}/packages"]
       includes.push("-I", DEPS_MOUNT) unless dependencies.empty?
       container_run(["spinel", *includes, entry, "-S"])
+    end
+
+    # A file of the project's as the image sees it
+    def project_path(path, option)
+      path = File.expand_path(path, @dir)
+      return path.sub(project, PROJECT_MOUNT) if path.start_with?("#{project}/")
+
+      raise Error, "#{option} #{path} is outside the project, which the image cannot see"
+    end
+
+    # The simulator (tools/sim.rb in the image) builds main.rb for the
+    # host, with sim/ in place of the packages' ESP-IDF C, into build/sim/
+    def cmd_sim(argv)
+      program_args = (i = argv.index("--")) ? argv.slice!(i..)[1..] : []
+      args = []
+      OptionParser.new do |o|
+        o.banner = "usage: espinel sim [options] [-- program arguments]"
+        o.on("--virtual-time", "time passes only when the program sleeps, at once") { args << "--virtual-time" }
+        o.on("--time SECONDS", Float, "stop after SECONDS of the simulation's time") { |v| args.push("--time", v.to_s) }
+        o.on("--inputs FILE", "the levels driven onto input pins: \"<seconds> <pin> <low|high>\" lines") do |v|
+          args.push("--inputs", project_path(v, "--inputs"))
+        end
+        o.on("--trace DEST", "where the pins' trace goes: stderr (default), - (stdout), off or a file") do |v|
+          args.push("--trace", %w[stderr - stdout off].include?(v) ? v : project_path(v, "--trace"))
+        end
+      end.parse!(argv)
+      args.push("-I", DEPS_MOUNT) unless dependencies.empty?
+      container_run(["env", "ESPINEL_SIM_BUILD=#{PROJECT_MOUNT}/build/sim",
+                     "ruby", "#{ESPINEL_DIR}/tools/sim.rb", *args, "#{PROJECT_MOUNT}/main.rb", "--", *program_args])
     end
 
     def cmd_addr2line(argv)
