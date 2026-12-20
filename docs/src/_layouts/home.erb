@@ -1,0 +1,32 @@
+---
+layout: default
+---
+<main class="home">
+  <section class="hero">
+    <div class="hero-text">
+      <h1><%= data.hero.title %></h1>
+      <p class="tagline"><%= data.hero.tagline %></p>
+      <p class="actions">
+        <a class="button primary" href="<%= relative_url "/getting-started/quick-start/" %>">Get started →</a>
+        <a class="button" href="<%= site.metadata.repository %>">View on GitHub</a>
+      </p>
+    </div>
+    <img class="hero-image" src="<%= relative_url "/images/logo.svg" %>" alt="" width="260" height="260" />
+  </section>
+
+  <%= render "pipeline" %>
+
+  <section class="features">
+    <% data.features.each do |feature| %>
+      <a class="feature" href="<%= relative_url feature.url %>">
+        <h2><%= feature.title %></h2>
+        <%= markdownify feature.text %>
+      </a>
+    <% end %>
+  </section>
+
+  <div class="content home-content">
+    <%= yield %>
+  </div>
+  <%= render "footer", metadata: site.metadata %>
+</main>

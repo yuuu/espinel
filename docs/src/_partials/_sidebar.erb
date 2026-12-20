@@ -1,0 +1,15 @@
+<nav id="sidebar" class="sidebar" aria-label="Documentation">
+  <% site.data.sidebar.each do |section| %>
+    <% open = section.items.any? { |item| item.url == current } || section.title != "Working on espinel" %>
+    <details class="sidebar-section"<%= " open" if open %>>
+      <summary><%= section.title %></summary>
+      <ul>
+        <% section.items.each do |item| %>
+          <li>
+            <a href="<%= relative_url item.url %>"<%= ' aria-current="page"' if item.url == current %>><%= item.title %></a>
+          </li>
+        <% end %>
+      </ul>
+    </details>
+  <% end %>
+</nav>

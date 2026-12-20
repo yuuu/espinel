@@ -1,0 +1,32 @@
+---
+layout: default
+---
+<%
+  current = resource.relative_url
+  pages = site.data.sidebar.flat_map(&:items)
+  index = pages.index { |item| item.url == current }
+  previous_page = index && index > 0 ? pages[index - 1] : nil
+  next_page = index ? pages[index + 1] : nil
+%>
+<div class="doc-shell">
+  <%= render "sidebar", current: current %>
+  <main class="doc" data-pagefind-body>
+    <h1><%= data.title %></h1>
+    <% if data.description %><p class="lede"><%= data.description %></p><% end %>
+    <div class="content">
+      <%= yield %>
+    </div>
+    <div class="doc-footer" data-pagefind-ignore>
+      <a class="edit-link" href="<%= site.metadata.edit_base %><%= resource.relative_path.to_s.delete_prefix("src/") %>">Edit this page</a>
+      <nav class="pager" aria-label="Pages">
+        <% if previous_page %>
+          <a class="pager-prev" href="<%= relative_url previous_page.url %>"><span>Previous</span><%= previous_page.title %></a>
+        <% end %>
+        <% if next_page %>
+          <a class="pager-next" href="<%= relative_url next_page.url %>"><span>Next</span><%= next_page.title %></a>
+        <% end %>
+      </nav>
+    </div>
+    <%= render "footer", metadata: site.metadata %>
+  </main>
+</div>

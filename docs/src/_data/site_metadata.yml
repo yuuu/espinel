@@ -1,0 +1,7 @@
+title: espinel
+tagline: Ruby, compiled for the ESP32
+description: >-
+  Ruby compiled ahead of time by Spinel, running on ESP32 SoCs with ESP-IDF.
+repository: https://github.com/yuuu/espinel
+# Where "Edit this page" leads: the page's source under docs/src/.
+edit_base: https://github.com/yuuu/espinel/edit/main/docs/src/

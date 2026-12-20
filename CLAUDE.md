@@ -57,14 +57,16 @@ kept in a separate work log, not in this repository.
   (the gem's) publishes both from CI's `publish` job; the `release` job
   builds and runs projects with them on every push. A change to how a
   build is invoked goes in both the Rakefile and the gem.
-- `docs/`: the documentation site (Astro Starlight, its own
-  `package.json`; `npm ci && npm run build` in `docs/`), published to
-  GitHub Pages by `.github/workflows/docs.yml` from `main`. Kept apart
-  from the rest so it can move to a repository of its own: it builds
-  nothing of the firmware's and the Rake tasks do not touch it. Pages
-  are `docs/src/content/docs/**/*.md(x)`, linked to each other with
-  relative links (the site's base, `/espinel`, is set in
-  `docs/astro.config.mjs` alone). What a user sees there (packages,
+- `docs/`: the documentation site (Bridgetown, its own `Gemfile` and
+  `package.json`; `bundle exec rake` in `docs/` builds it into
+  `docs/output/`, with Pagefind's search index), published on Cloudflare
+  Pages (https://espinel.pages.dev), which builds it from `docs/` itself;
+  `.github/workflows/docs.yml` only checks that it builds. Kept apart from
+  the rest so it can move to a repository of its own: it builds nothing
+  of the firmware's and the top Rakefile does not touch it. Pages are
+  `docs/src/**/*.md`, listed in `docs/src/_data/sidebar.yml` and linked to
+  each other with relative links (the site's URL is set in
+  `docs/config/initializers.rb` alone). What a user sees there (packages,
   examples, the command) changes with the README.
 - `LICENSE`: MIT. `cli/LICENSE` is a copy for the gem (a gem packs only
   files under its own directory); change both. `THIRD_PARTY.md` lists what

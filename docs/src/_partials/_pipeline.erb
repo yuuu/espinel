@@ -1,0 +1,45 @@
+<%
+  # The landing page's picture of what espinel does: a Ruby program, the
+  # C Spinel generates for it (trimmed from `espinel c`, #line directives
+  # left out, lines folded) and what the chip prints.
+  steps = [
+    ["Write Ruby", "main.rb", "ruby", <<~'RUBY'],
+      def fib(n)
+        n < 2 ? n : fib(n - 1) + fib(n - 2)
+      end
+
+      puts "fib(20) = #{fib(20)}"
+    RUBY
+    ["Spinel compiles it to C", nil, "c", <<~'C'],
+      static inline sp_int
+      sp_fib__pure(sp_int lv_n) {
+        if ((lv_n < 2LL)) {
+          return lv_n;
+        }
+        else {
+          return ({
+            sp_int _t1 = sp_fib__pure(
+              sp_int_sub(lv_n, 1LL));
+            sp_int _t2 = sp_fib__pure(
+              sp_int_sub(lv_n, 2LL));
+            sp_int_add(_t1, _t2); });
+        }
+        return 0;
+      }
+    C
+    ["ESP-IDF builds the firmware", nil, "console", <<~'CONSOLE'],
+      $ espinel flash monitor
+      fib(20) = 6765
+    CONSOLE
+  ]
+  formatter = Rouge::Formatters::HTML.new
+%>
+<div class="pipeline">
+  <% steps.each_with_index do |(caption, file, lang, code), i| %>
+    <% if i > 0 %><div class="pipeline-arrow" aria-hidden="true">→</div><% end %>
+    <figure>
+      <figcaption><span class="step"><%= i + 1 %></span><%= caption %><% if file %> <code><%= file %></code><% end %></figcaption>
+      <div class="highlighter-rouge language-<%= lang %>"><pre class="highlight"><code><%= raw formatter.format(Rouge::Lexer.find(lang).new.lex(code.chomp)) %></code></pre></div>
+    </figure>
+  <% end %>
+</div>
