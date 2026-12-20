@@ -57,6 +57,15 @@ kept in a separate work log, not in this repository.
   (the gem's) publishes both from CI's `publish` job; the `release` job
   builds and runs projects with them on every push. A change to how a
   build is invoked goes in both the Rakefile and the gem.
+- `docs/`: the documentation site (Astro Starlight, its own
+  `package.json`; `npm ci && npm run build` in `docs/`), published to
+  GitHub Pages by `.github/workflows/docs.yml` from `main`. Kept apart
+  from the rest so it can move to a repository of its own: it builds
+  nothing of the firmware's and the Rake tasks do not touch it. Pages
+  are `docs/src/content/docs/**/*.md(x)`, linked to each other with
+  relative links (the site's base, `/espinel`, is set in
+  `docs/astro.config.mjs` alone). What a user sees there (packages,
+  examples, the command) changes with the README.
 - `LICENSE`: MIT. `cli/LICENSE` is a copy for the gem (a gem packs only
   files under its own directory); change both. `THIRD_PARTY.md` lists what
   else the image carries and where its terms are; the release image

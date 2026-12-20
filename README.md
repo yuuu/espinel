@@ -4,6 +4,9 @@ An ESP-IDF project that runs Ruby programs compiled ahead of time by
 [Spinel](https://github.com/yuuu/spinel) on ESP32 SoCs. The ESP32-S3 is the
 one it has been run on; the others are being brought up (see Targets).
 
+Documentation: https://yuuu.github.io/espinel/ (the site's source is
+`docs/`).
+
 ## Getting started
 
 To write programs with espinel, install the `espinel` gem, the command

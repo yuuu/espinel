@@ -1,0 +1,51 @@
+/*
+ * espinel's look: the deep pink-red of a spinel crystal as the accent,
+ * on cool slate greys, with monospace headings (JetBrains Mono) that hint
+ * at the compiler side of the project.
+ */
+
+/* Dark mode (Starlight's default). */
+:root {
+	--sl-color-accent-low: #3d0a1e;
+	--sl-color-accent: #e0457b;
+	--sl-color-accent-high: #ffc2d6;
+	--sl-color-white: #ffffff;
+	--sl-color-gray-1: #e8eaf0;
+	--sl-color-gray-2: #c0c5d2;
+	--sl-color-gray-3: #8a92a6;
+	--sl-color-gray-4: #555d72;
+	--sl-color-gray-5: #363c4d;
+	--sl-color-gray-6: #23283a;
+	--sl-color-black: #151926;
+
+	--sl-font-mono: 'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas,
+		monospace;
+}
+
+/* Light mode. */
+:root[data-theme='light'] {
+	--sl-color-accent-low: #fbd9e5;
+	--sl-color-accent: #b0154f;
+	--sl-color-accent-high: #5c0a29;
+	--sl-color-white: #151926;
+	--sl-color-gray-1: #23283a;
+	--sl-color-gray-2: #363c4d;
+	--sl-color-gray-3: #555d72;
+	--sl-color-gray-4: #8a92a6;
+	--sl-color-gray-5: #c0c5d2;
+	--sl-color-gray-6: #eceef3;
+	--sl-color-gray-7: #f6f7fa;
+	--sl-color-black: #ffffff;
+}
+
+/* Headings and the site title in the monospace face. */
+.sl-markdown-content :is(h1, h2, h3),
+h1#_top,
+.site-title {
+	font-family: var(--sl-font-mono);
+	letter-spacing: -0.02em;
+}
+
+.hero .tagline {
+	max-width: 36rem;
+}
