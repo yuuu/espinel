@@ -217,6 +217,10 @@ The model for all of this is Spinel's own wasm32-wasi port
 - The runtime and the generated C are compiled with `-w`: ESP-IDF's
   `-Werror=all` fails on Spinel's code, which Spinel builds with
   `-Wno-all`.
+- The runtime (`espinel_rt`) is compiled with `-Os`, the generated C and
+  the rest of Spinel's C with `-O2`: with an `-O2` runtime,
+  `examples/aws_iot` (Spinel 0f4b9bab) overflowed the 1.5 MB partition by
+  about 54 KB; with `-Os` about 60 KB stay free.
 - The generated `main` is renamed rather than built with `--ext-init`
   (a library entry): an ext-init's top level drops an
   `if __FILE__ == $0` block and leaves the `at_exit` hooks to the C
