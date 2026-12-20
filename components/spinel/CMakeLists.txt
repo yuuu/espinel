@@ -66,7 +66,10 @@ target_link_libraries(espinel_rt PRIVATE ${COMPONENT_LIB})
 # port/ ahead of every other component's headers, as for the component
 target_include_directories(espinel_rt BEFORE PRIVATE port include ${SPINEL_LIB}
                            ${SPINEL_LIB}/regexp ${SPINEL_LIB}/regexp/shim)
-target_compile_options(espinel_rt PRIVATE -O2 -Wno-all -w)
+# -Os, not Spinel's -O2: the runtime is most of a program's flash, and with
+# -O2 one with TLS (examples/aws_iot) outgrows the 1.5 MB app partition.
+# The generated C, the program's own code, keeps -O2.
+target_compile_options(espinel_rt PRIVATE -Os -Wno-all -w)
 
 # What each VM takes its own copy of besides the runtime, as the archive
 # members it needs: C that calls the runtime (the stack check, Spinel's
