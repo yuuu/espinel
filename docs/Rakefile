@@ -1,3 +1,7 @@
+# Cloudflare Pages builds with no locale set, where Ruby would read the
+# sources as US-ASCII; they are UTF-8.
+Encoding.default_external = Encoding::UTF_8
+
 require "bridgetown"
 
 Bridgetown.load_tasks
