@@ -1,5 +1,5 @@
 /* The Ruby VMs (vms.c, linked once): main/main.c starts the main program
-   through it, every VM's vm/vm_entry.c reports to it, task.rb starts and
+   through it, every VM's vm/vm.c reports to it, task.rb starts and
    waits for the others, and the packages' C reaches the calling program's
    VM through it.
 
@@ -20,13 +20,13 @@
 #include <stdint.h>
 
 /* What a VM shows the shared C of its runtime's state: its own copies of
-   Spinel's globals, filled in by its vm/vm_entry.c as it starts. */
+   Spinel's globals, filled in by its vm/vm.c as it starts. */
 typedef struct {
   int *ffi_bin_len;                    /* sp_ffi_bin_len: a :binstr return's length */
   size_t *gc_bytes, *gc_threshold;     /* sp_gc_bytes, sp_gc_threshold */
   unsigned long long *gc_collections;  /* sp_gc_stat_collections */
   unsigned long long *gc_fulls;        /* sp_gc_stat_fulls */
-  uintptr_t (*stack_limit)(void);      /* where SystemStackError comes (vm/stack_check.c) */
+  uintptr_t (*stack_limit)(void);      /* where SystemStackError comes (vm/vm.c) */
   unsigned stack_size;                 /* its task's stack, in bytes */
 } espinel_vm;
 

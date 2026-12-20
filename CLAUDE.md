@@ -151,9 +151,9 @@ kept in a separate work log, not in this repository.
   (`ESPINEL_MAIN`) and each `tasks/<name>.rb` beside it, to C at build
   time (`spinel -I packages ... -c --cc=<target gcc>`), and links each
   into a VM (`espinel_add_vm`): one relocatable object (`gcc -r`) of its
-  generated C, the spinel component's `vm/` (`espinel_vm_entry`, whole,
-  and the members of `espinel_vm_support` it needs) and the members of
-  `espinel_rt` it needs, with every symbol made local but
+  generated C, the spinel component's `vm/vm.c` (`espinel_vm_entry`,
+  whole), the members of `espinel_vm_support` and of `espinel_rt` it
+  needs, with every symbol made local but
   `espinel_vm_<name>_run` (`objcopy --keep-global-symbol`). So each VM has
   its own copy of Spinel's globals and runs on its own FreeRTOS task at
   once with the others. The generated `main` is renamed with
@@ -171,24 +171,23 @@ kept in a separate work log, not in this repository.
     two VMs call it at once. The packages keep it in memory the Ruby
     object owns, or with `espinel_vm_local`; `nanosleep` keeps its timer
     and semaphore in `__thread`.
-  - Into each VM's object (never in the component's `SRCS`, where they
-    would take `malloc` and `exit` over for the whole firmware): Spinel's
-    runtime (`RT_MEMBERS` and `RE_SRC` of Spinel's Makefile, which the
-    list in `CMakeLists.txt` must mirror), compiled from `$SPINEL_DIR/lib`
-    as it is into the archive `espinel_rt`, with `port/sp_esp_gc.c`; and
-    `vm/`. `vm/vm_exit.c` takes `atexit`, `exit` and `_exit` over for the
-    VM (a VM's exit runs its own handlers and returns from its run
-    function), `vm/vm_alloc.c` `malloc`/`calloc`/`realloc`, which on
-    failure ask every VM to collect at its next allocation
-    (`espinel_task_pressure` lowers their `sp_gc_threshold`) and try again
-    for a second. `vm/vm_entry.c` is the run function: it fills in the
-    VM's `espinel_vm`, seeds `Kernel#rand`, sets the GC's budget and the
-    stack check up, runs the program, and after it drops the roots and
-    collects until a full cycle has run, freeing the program's objects.
-    `vm/vm.h` is what they share. These three are `espinel_vm_entry`, an
-    INTERFACE library whose sources each VM compiles with its own
-    `ESPINEL_VM_RUN`; `espinel_vm_support` is `vm/stack_check.c` and
-    Spinel's own packages' C, which call the runtime.
+  - Into each VM's object: Spinel's runtime (`RT_MEMBERS` and `RE_SRC`
+    of Spinel's Makefile, which the list in `CMakeLists.txt` must
+    mirror), compiled from `$SPINEL_DIR/lib` as it is into the archive
+    `espinel_rt`; Spinel's own packages' C, which call the runtime
+    (`espinel_vm_support`); and `vm/vm.c` (`espinel_vm_entry`, an
+    INTERFACE library whose source each VM compiles with its own
+    `ESPINEL_VM_RUN`; never in the component's `SRCS`, where it would take
+    `malloc` and `exit` over for the whole firmware). `vm/vm.c` takes
+    `atexit`, `exit` and `_exit` over for the VM (a VM's exit runs its own
+    handlers and returns from its run function), and
+    `malloc`/`calloc`/`realloc`, which on failure ask every VM to collect
+    at its next allocation (`espinel_task_pressure` lowers their
+    `sp_gc_threshold`) and try again for a second. It holds the GC's
+    budget, the stack check, and the run function, which fills in the VM's
+    `espinel_vm`, seeds `Kernel#rand`, sets the GC's budget and the stack
+    check up, runs the program, and after it drops the roots and collects
+    until a full cycle has run, freeing the program's objects.
   - `Kconfig`: `CONFIG_ESPINEL_STACK_CHECK` and
     `CONFIG_ESPINEL_TEST_MARKERS`.
   - `port/*.h`, `port/sys/*.h`: headers found before the toolchain's. They
@@ -229,7 +228,7 @@ The model for all of this is Spinel's own wasm32-wasi port
 - Spinel catches a C stack overflow with SIGSEGV on a guard page; there is
   neither here. With `CONFIG_ESPINEL_STACK_CHECK` (on by default) the
   generated C is built with `-finstrument-functions`, and
-  `components/spinel/vm/stack_check.c` raises `SystemStackError` 6 KB short of the Ruby
+  `components/spinel/vm/vm.c` raises `SystemStackError` 6 KB short of the Ruby
   task's stack end. Without it a deep recursion silently overwrites the
   heap. The check makes method calls slower.
 - The C library is picolibc, ESP-IDF's default since v6.0
@@ -310,7 +309,7 @@ The model for all of this is Spinel's own wasm32-wasi port
   `docker run -p 1883:1883 eclipse-mosquitto`, say) is reached at the
   Docker bridge's gateway, 172.17.0.1 by default.
 - `packages/memory/` reads the calling VM's stack size, its
-  `SystemStackError` limit (`vm/stack_check.c`) and Spinel's `sp_gc_bytes`,
+  `SystemStackError` limit (`vm/vm.c`) and Spinel's `sp_gc_bytes`,
   `sp_gc_threshold` and `sp_gc_stat_*` through `espinel_vm_current()`.
   At the top level the program already uses about 5 KB of stack, and
   `p`/`inspect` briefly take 4 KB more (`sp_sprintf`).
@@ -332,7 +331,7 @@ The model for all of this is Spinel's own wasm32-wasi port
 - LEDC (the `pwm` package) sets up without an error under QEMU, so the
   timer and channel bookkeeping can be checked there, but not the output.
 - ESP-IDF's `_exit` is `abort()`, a panic and a reboot. Each VM's
-  `vm_exit.c` defines `exit()` and `_exit()` to run its `atexit` handlers
+  `vm/vm.c` defines `exit()` and `_exit()` to run its `atexit` handlers
   (not for `_exit`), flush, and return from the VM's run function, so
   `exit`, `exit!`, `abort` and an uncaught exception end with `spinel_main
   returned <status>` (`[<name>] spinel_main returned ...` for a task) and
@@ -344,7 +343,7 @@ The model for all of this is Spinel's own wasm32-wasi port
   keep 300 SHA-256 hex digests do). A VM's stack is one heap block: after
   churn the heap can hold the room in pieces only, so programs start
   their tasks first. Spinel's GC thresholds (256 KB each for objects and
-  strings) are sized for a desktop (`port/sp_esp_gc.c` caps them by the
+  strings) are sized for a desktop (`vm/vm.c` caps them by the
   free heap, shared out among the VMs running). An object whose `malloc`
   fails runs a full collection of its VM and tries once more; any other
   failed `malloc`/`realloc` (an Array's or a Hash's storage, say) ends the

@@ -27,7 +27,7 @@ typedef struct vm_local {
 
 typedef struct {
   TaskHandle_t task;
-  espinel_vm vm;            /* filled in by the VM as it starts (vm/vm_entry.c) */
+  espinel_vm vm;            /* filled in by the VM as it starts (vm/vm.c) */
   vm_local *locals;         /* only the VM's own task touches them */
   SemaphoreHandle_t done;   /* given when the VM has returned */
   unsigned stack_size;
