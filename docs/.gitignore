@@ -1,0 +1,14 @@
+# Bridgetown
+/output/
+/.bridgetown-cache/
+/.bridgetown-metadata
+/.routes.json
+/tmp/*
+!/tmp/.keep
+/tmp/pids/*
+!/tmp/pids/
+!/tmp/pids/.keep
+
+# Dependencies
+/node_modules/
+/.bundle/

@@ -1,0 +1,44 @@
+require "bridgetown"
+
+Bridgetown.load_tasks
+
+# rake (rake deploy) builds the site into output/, as Cloudflare Pages
+# runs it: the frontend with esbuild, the pages with Bridgetown, then the
+# search index with Pagefind.
+task default: :deploy
+
+desc "Build the site for deployment into output/"
+task deploy: [:clean, "frontend:build"] do
+  ENV["BRIDGETOWN_ENV"] = "production"
+  Bridgetown::Commands::Build.start
+  Rake::Task[:search].invoke
+end
+
+desc "Build the search index (Pagefind) of output/"
+task :search do
+  sh "npx pagefind --site output"
+end
+
+desc "Build the site and serve it with search (http://localhost:1414)"
+task serve: :deploy do
+  sh "npx pagefind --site output --serve"
+end
+
+desc "Remove output/ and the caches"
+task :clean do
+  Bridgetown::Commands::Clean.start
+end
+
+namespace :frontend do
+  desc "Build the frontend with esbuild for deployment"
+  task :build do
+    sh "npm run esbuild"
+  end
+
+  desc "Watch the frontend with esbuild during development"
+  task :dev do
+    sh "npm run esbuild-dev"
+  rescue Interrupt
+    nil
+  end
+end

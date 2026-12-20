@@ -1,0 +1,34 @@
+/* Rouge's token classes, in colours for both themes. */
+
+:root,
+:root[data-theme="dark"] {
+  --hl-comment: #7f88a0;
+  --hl-keyword: #ff7ab0;
+  --hl-string: #a5e3a0;
+  --hl-number: #ffb86b;
+  --hl-name: #7cc7ff;
+  --hl-constant: #d9a7ff;
+  --hl-prompt: #8a92a6;
+}
+
+:root[data-theme="light"] {
+  --hl-comment: #6a7287;
+  --hl-keyword: #b0154f;
+  --hl-string: #2f7a2a;
+  --hl-number: #a75a00;
+  --hl-name: #1f5fa8;
+  --hl-constant: #7337b0;
+  --hl-prompt: #8a92a6;
+}
+
+.highlight { color: var(--text-strong); }
+.highlight :is(.c, .c1, .cm, .cs, .cd) { color: var(--hl-comment); font-style: italic; }
+.highlight :is(.k, .kd, .kn, .kp, .kr, .kv, .ow, .cp, .cpf) { color: var(--hl-keyword); }
+.highlight :is(.s, .s1, .s2, .sb, .sc, .sd, .sh, .sx, .sr, .se, .dl) { color: var(--hl-string); }
+.highlight :is(.si) { color: var(--hl-keyword); }
+.highlight :is(.m, .mi, .mf, .mh, .mo, .il, .ss, .kc) { color: var(--hl-number); }
+.highlight :is(.nf, .fm, .nb, .bp, .na, .nt) { color: var(--hl-name); }
+.highlight :is(.nc, .no, .nn, .kt, .vi, .vg, .vc) { color: var(--hl-constant); }
+.highlight :is(.gp) { color: var(--hl-prompt); user-select: none; }
+.highlight :is(.go) { color: var(--text); }
+.highlight :is(.err) { color: inherit; background: none; }

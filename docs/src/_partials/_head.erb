@@ -1,0 +1,22 @@
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<% page_title = strip_html(strip_newlines(title.to_s)) %>
+<title><%= resource.relative_url == "/" ? "#{metadata.title}: #{metadata.tagline}" : "#{page_title} | #{metadata.title}" %></title>
+<meta name="description" content="<%= description || metadata.description %>" />
+<link rel="canonical" href="<%= absolute_url resource.relative_url %>" />
+<link rel="icon" href="<%= relative_url "/favicon.svg" %>" type="image/svg+xml" />
+<script>
+  // Before the first paint, so a dark page never flashes light.
+  // data-pf-theme is the search's (Pagefind's) dark mode.
+  {
+    const theme = localStorage.getItem("theme") ||
+      (matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark")
+    document.documentElement.dataset.theme = theme
+    document.documentElement.dataset.pfTheme = theme
+  }
+</script>
+<link rel="stylesheet" href="<%= asset_path :css %>" />
+<link rel="stylesheet" href="<%= relative_url "/pagefind/pagefind-component-ui.css" %>" />
+<script src="<%= asset_path :js %>" defer></script>
+<script src="<%= relative_url "/pagefind/pagefind-component-ui.js" %>" type="module"></script>
+<%= live_reload_dev_js %>

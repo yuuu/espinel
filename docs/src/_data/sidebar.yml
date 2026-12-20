@@ -1,0 +1,42 @@
+# The sidebar, in order. Previous and next links follow it too.
+- title: Getting started
+  items:
+    - { title: What is espinel?, url: /getting-started/introduction/ }
+    - { title: Quick start, url: /getting-started/quick-start/ }
+    - { title: Projects, url: /getting-started/projects/ }
+- title: Guides
+  items:
+    - { title: Peripherals, url: /guides/peripherals/ }
+    - { title: Tasks, url: /guides/tasks/ }
+    - { title: Networking, url: /guides/networking/ }
+    - { title: Path dependencies, url: /guides/path-dependencies/ }
+    - { title: Limits, url: /guides/limits/ }
+- title: Packages
+  items:
+    - { title: Overview, url: /packages/ }
+    - { title: gpio, url: /packages/gpio/ }
+    - { title: i2c, url: /packages/i2c/ }
+    - { title: spi, url: /packages/spi/ }
+    - { title: uart, url: /packages/uart/ }
+    - { title: pwm, url: /packages/pwm/ }
+    - { title: pulse_counter, url: /packages/pulse_counter/ }
+    - { title: machine, url: /packages/machine/ }
+    - { title: memory, url: /packages/memory/ }
+    - { title: preferences, url: /packages/preferences/ }
+    - { title: task, url: /packages/task/ }
+    - { title: network, url: /packages/network/ }
+    - { title: ssl_socket, url: /packages/ssl_socket/ }
+    - { title: net/mqtt, url: /packages/net-mqtt/ }
+    - { title: mbedtls, url: /packages/mbedtls/ }
+- title: Reference
+  items:
+    - { title: espinel command, url: /reference/cli/ }
+    - { title: Examples, url: /reference/examples/ }
+    - { title: Targets, url: /reference/targets/ }
+    - { title: Performance, url: /reference/performance/ }
+- title: Working on espinel
+  items:
+    - { title: Setup and Rake tasks, url: /development/setup/ }
+    - { title: Tests, url: /development/tests/ }
+    - { title: Releasing, url: /development/releasing/ }
+    - { title: This site, url: /development/docs/ }

@@ -1,0 +1,11 @@
+# The documentation site (Bridgetown). Run from docs/:
+#
+#   bundle install && npm ci
+#   bin/bridgetown start   # http://localhost:4000
+#   bundle exec rake       # build into output/, as Cloudflare Pages does
+source "https://rubygems.org"
+
+gem "bridgetown", "~> 2.2.2"
+
+# The development server (bin/bridgetown start)
+gem "falcon"
