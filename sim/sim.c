@@ -249,9 +249,18 @@ static int wait_until(int64_t at) {
   return 0;
 }
 
+/* Spinel's default SIGINT/SIGTERM handler records the signal here when it
+   cannot raise at once (a package's call is not one of the runtime's
+   blocking calls); weak, so the object links without it */
+extern volatile int sp_sig_default_pending[2] __attribute__((weak));
+
 void sim_sleep(int64_t ns) {
   int64_t at = sim_now() + (ns > 0 ? ns : 0);
-  while (wait_until(at) < 0) {}
+  while (wait_until(at) < 0) {
+    /* return for the program's next safe point to raise Interrupt; any
+       other signal (a trap's) sleeps on, as Machine.sleep does on a board */
+    if (sp_sig_default_pending && (sp_sig_default_pending[0] | sp_sig_default_pending[1])) return;
+  }
 }
 
 int nanosleep(const struct timespec *req, struct timespec *rem) {
