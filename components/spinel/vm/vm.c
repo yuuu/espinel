@@ -226,7 +226,7 @@ static void free_objects(void) {
 static uintptr_t stack_limit;   /* 0: not armed */
 
 __attribute__((no_instrument_function)) static void stack_check_init(void) {
-  stack_limit = (uintptr_t)pxTaskGetStackStart(NULL) + STACK_MARGIN;
+  stack_limit = (uintptr_t)xTaskGetStackStart(NULL) + STACK_MARGIN;
 }
 
 /* the address below which a Ruby method raises SystemStackError; 0 when

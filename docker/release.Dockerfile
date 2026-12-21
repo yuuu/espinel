@@ -28,6 +28,10 @@ ENV ESPINEL_DIR=/opt/espinel \
     IDF_COMPONENT_MANAGER=0
 WORKDIR /project
 
+# ESP-IDF reads this submodule's version with git on every configure, which
+# git refuses ("dubious ownership") to the user running the build
+RUN git config --system --add safe.directory /opt/esp/idf/components/openthread/openthread
+
 # ESP-IDF's entrypoint, without the activation's report on every command
 # (shown only when the activation fails)
 RUN printf '%s\n' '#!/usr/bin/env bash' \

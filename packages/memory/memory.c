@@ -49,7 +49,7 @@ size_t espinel_mem_stack_size(void) { return vm()->stack_size; }
 
 /* bytes in use at the caller: from the top of the stack to this frame */
 size_t espinel_mem_stack_used(void) {
-  uintptr_t top = (uintptr_t)pxTaskGetStackStart(NULL) + vm()->stack_size;
+  uintptr_t top = (uintptr_t)xTaskGetStackStart(NULL) + vm()->stack_size;
   return top - (uintptr_t)__builtin_frame_address(0);
 }
 
@@ -61,7 +61,7 @@ size_t espinel_mem_stack_peak(void) { return vm()->stack_size - uxTaskGetStackHi
 size_t espinel_mem_stack_limit(void) {
   const espinel_vm *v = vm();
   uintptr_t limit = v->stack_limit ? v->stack_limit() : 0;
-  uintptr_t start = (uintptr_t)pxTaskGetStackStart(NULL);
+  uintptr_t start = (uintptr_t)xTaskGetStackStart(NULL);
   if (!limit) return v->stack_size;
   return start + v->stack_size - limit;
 }

@@ -77,6 +77,15 @@ endif()
 idf_component_register(SRCS main.c ${VM_TABLE_C} ${VM_OBJS} ${PACKAGE_C_SRCS}
                        PRIV_REQUIRES ${MAIN_REQUIRES})
 
+# ESP-IDF's esp_wifi and wpa_supplicant include each other's private
+# headers, and ESP-IDF's own check (tools/cmake/component_validation.cmake,
+# run after every component's CMakeLists.txt) warns of it on each configure.
+# Only that check reads this property (the include paths are set by now), so
+# it is emptied for these two; the check still covers every other component.
+foreach(component esp_wifi wpa_supplicant)
+  idf_component_set_property(${component} PRIV_INCLUDE_DIRS "")
+endforeach()
+
 # Generated C: Spinel's warning policy, its main renamed (the spinel
 # component's vm/vm.c calls it), and the stack check's hooks
 set(RUBY_C_OPTIONS -O2 -w -Dmain=spinel_main)

@@ -63,6 +63,7 @@ int sigaction(int s, const struct sigaction *a, struct sigaction *o) {
   errno = ENOSYS;
   return -1;
 }
+int kill(pid_t p, int s) { (void)p; (void)s; errno = ENOSYS; return -1; }
 int sigaltstack(const stack_t *s, stack_t *o) { (void)s; (void)o; errno = ENOSYS; return -1; }
 int sigprocmask(int h, const sigset_t *s, sigset_t *o) {
   (void)h; (void)s;
@@ -80,6 +81,7 @@ int swapcontext(ucontext_t *o, const ucontext_t *u) { (void)o; (void)u; errno = 
    an owner or a creation mask, and every file is the caller's */
 int lstat(const char *path, struct stat *st) { return stat(path, st); }
 int symlink(const char *to, const char *from) { (void)to; (void)from; errno = ENOSYS; return -1; }
+int chown(const char *path, uid_t u, gid_t g) { (void)path; (void)u; (void)g; errno = ENOSYS; return -1; }
 int faccessat(int dirfd, const char *path, int mode, int flags) {
   (void)dirfd; (void)flags;
   return access(path, mode);
@@ -101,7 +103,11 @@ gid_t getgid(void) { return 0; }
 gid_t getegid(void) { return 0; }
 int getgroups(int n, gid_t *g) { (void)n; (void)g; return 0; }
 
-/* processes: none to start or wait for (system and `` answer nil and "") */
+/* processes: none to start or wait for (system and `` answer nil and "").
+   The C library has a fork, wait, kill and chown that fail too, but the
+   linker warns of each one a program links. */
+pid_t fork(void) { errno = ENOSYS; return -1; }
+pid_t wait(int *st) { (void)st; errno = ECHILD; return -1; }
 int execl(const char *p, const char *a, ...) { (void)p; (void)a; errno = ENOSYS; return -1; }
 int execvp(const char *f, char *const a[]) { (void)f; (void)a; errno = ENOSYS; return -1; }
 pid_t waitpid(pid_t p, int *st, int fl) { (void)p; (void)st; (void)fl; errno = ECHILD; return -1; }
