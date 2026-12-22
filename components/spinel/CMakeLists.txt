@@ -1,8 +1,9 @@
 # Spinel on ESP-IDF: its runtime (libspinel_rt's members) compiled from
 # the Spinel checkout at $SPINEL_DIR for the ESP-IDF target, and the Ruby
 # VMs that run programs on it. Nothing in that checkout is changed: what
-# ESP-IDF lacks is supplied from port/ (headers searched before the
-# toolchain's, and the stand-in functions in port/sp_esp.c).
+# ESP-IDF lacks comes from Spinel's lib/newlib headers (a newlib or
+# picolibc board's), and what is ESP-IDF's own from port/ ahead of them
+# (headers, and the stand-in functions in port/sp_esp.c).
 #
 # Its C, by how it is linked:
 # - once for the whole firmware, the component itself: port/ and vms.c
@@ -15,6 +16,9 @@ if(NOT SPINEL_DIR)
   message(FATAL_ERROR "SPINEL_DIR is not set (the Docker image sets it)")
 endif()
 set(SPINEL_LIB ${SPINEL_DIR}/lib)
+# Searched in this order before the toolchain's headers, each of which
+# reads the next one's (#include_next)
+set(SPINEL_PORT_INCLUDES port ${SPINEL_LIB}/newlib)
 
 # RT_MEMBERS and RE_SRC of Spinel's Makefile
 set(SPINEL_RT_MEMBERS
@@ -40,7 +44,7 @@ endforeach()
 # whole process, shared by every VM), and the table of VMs. WHOLE_ARCHIVE:
 # its poll replaces ESP-IDF's.
 idf_component_register(SRCS port/sp_esp.c vms.c
-                       INCLUDE_DIRS port include ${SPINEL_LIB}
+                       INCLUDE_DIRS ${SPINEL_PORT_INCLUDES} include ${SPINEL_LIB}
                        PRIV_INCLUDE_DIRS ${SPINEL_LIB}/regexp ${SPINEL_LIB}/regexp/shim
                        REQUIRES pthread lwip esp_hw_support heap esp_timer vfs
                        WHOLE_ARCHIVE)
@@ -63,8 +67,8 @@ endif()
 
 add_library(espinel_rt STATIC ${rt_srcs})
 target_link_libraries(espinel_rt PRIVATE ${COMPONENT_LIB})
-# port/ ahead of every other component's headers, as for the component
-target_include_directories(espinel_rt BEFORE PRIVATE port include ${SPINEL_LIB}
+# port/ and lib/newlib ahead of every other component's headers, as for the component
+target_include_directories(espinel_rt BEFORE PRIVATE ${SPINEL_PORT_INCLUDES} include ${SPINEL_LIB}
                            ${SPINEL_LIB}/regexp ${SPINEL_LIB}/regexp/shim)
 # -Os, not Spinel's -O2: the runtime is most of a program's flash, and with
 # -O2 one with TLS (examples/aws_iot) outgrows the 1.5 MB app partition.

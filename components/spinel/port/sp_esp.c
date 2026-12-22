@@ -3,54 +3,40 @@
    a POSIX system (-1 with errno, MAP_FAILED, EAI_FAIL), so the runtime takes
    the fallback it already has for that answer instead of failing to link:
 
-   - mmap: the slab allocator is off (every block is a malloc), and the
-     program body runs on the calling task's own stack;
    - signals: no handler is installed; no fault report, no trap;
-   - *context: Fiber.new fails at its stack (no stack switching yet).
    - processes and pipes: system answers nil, backticks "", and
      Process.wait raises Errno::ECHILD;
    - users: a single one, with every id 0.
 
-   The headers beside this file declare what the C library (picolibc, or
-   newlib with CONFIG_LIBC_NEWLIB) and lwIP leave out. */
+   Spinel's lib/newlib headers declare what the C library (picolibc, or
+   newlib with CONFIG_LIBC_NEWLIB) and lwIP leave out, and define inline
+   the calls that only fail (mmap, so the slab allocator is off and the
+   program body runs on the calling task's own stack; *context, so
+   Fiber.new fails at its stack). The headers beside this file add what is
+   ESP-IDF's own. */
 #include <errno.h>
 #include <stdlib.h>
 #include <signal.h>
 #include <stdio.h>
 #include <sys/select.h>
 #include <sys/time.h>
-#include <sys/mman.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <time.h>
 #include <unistd.h>
 #include <poll.h>
-#include <ucontext.h>
 #include <netdb.h>
 #include <stdint.h>
 #include <string.h>
 #include <time.h>
 #include "sdkconfig.h"
-#if !CONFIG_LIBC_NEWLIB
-#include <stdio-bufio.h> /* struct __file_bufio, for __freadahead */
-#endif
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "esp_timer.h"
 
 /* clang-format off */
-/* memory mapping */
-void *mmap(void *a, size_t n, int prot, int fl, int fd, off_t off) {
-  (void)a; (void)n; (void)prot; (void)fl; (void)fd; (void)off;
-  errno = ENOSYS;
-  return MAP_FAILED;
-}
-int munmap(void *a, size_t n) { (void)a; (void)n; errno = ENOSYS; return -1; }
-int mprotect(void *a, size_t n, int p) { (void)a; (void)n; (void)p; errno = ENOSYS; return -1; }
-int madvise(void *a, size_t n, int adv) { (void)a; (void)n; (void)adv; return 0; }
-
 /* signals. picolibc's signal shares an object with raise, which the
    runtime calls, so it is picolibc's there: it records the handler for
    raise, and nothing else raises a signal. raise with no handler ends in
@@ -64,18 +50,6 @@ int sigaction(int s, const struct sigaction *a, struct sigaction *o) {
   return -1;
 }
 int kill(pid_t p, int s) { (void)p; (void)s; errno = ENOSYS; return -1; }
-int sigaltstack(const stack_t *s, stack_t *o) { (void)s; (void)o; errno = ENOSYS; return -1; }
-int sigprocmask(int h, const sigset_t *s, sigset_t *o) {
-  (void)h; (void)s;
-  if (o) *o = 0;
-  return 0;
-}
-
-/* stack switching */
-int getcontext(ucontext_t *u) { (void)u; errno = ENOSYS; return -1; }
-int setcontext(const ucontext_t *u) { (void)u; errno = ENOSYS; return -1; }
-void makecontext(ucontext_t *u, void (*f)(void), int n, ...) { (void)u; (void)f; (void)n; }
-int swapcontext(ucontext_t *o, const ucontext_t *u) { (void)o; (void)u; errno = ENOSYS; return -1; }
 
 /* files: the VFS has no symbolic links, so lstat is stat; no file has
    an owner or a creation mask, and every file is the caller's */
@@ -128,8 +102,6 @@ ssize_t __getline(char **, size_t *, FILE *);
 ssize_t __getdelim(char **, size_t *, int, FILE *);
 ssize_t getline(char **b, size_t *n, FILE *f) { return __getline(b, n, f); }
 ssize_t getdelim(char **b, size_t *n, int d, FILE *f) { return __getdelim(b, n, d, f); }
-/* musl's count of bytes read ahead; newlib's FILE keeps it in _r, as BSD's does */
-size_t __freadahead(FILE *f) { return f->_r > 0 ? (size_t)f->_r : 0; }
 #else
 /* picolibc keeps no list of open streams, so fflush(NULL), which the
    runtime calls before it ends, flushes stdout and stderr: a File written
@@ -152,16 +124,6 @@ int pclose(FILE *f) {
   (void)f;
   errno = ECHILD;
   return -1;
-}
-/* musl's count of bytes read ahead: a pushed-back byte, plus what a buffered
-   stream (__SBUF, a struct __file_bufio) holds unread while reading */
-size_t __freadahead(FILE *f) {
-  size_t n = f->unget ? 1 : 0;
-  if (f->flags & __SBUF) {
-    struct __file_bufio *b = (struct __file_bufio *)f;
-    if (b->dir == __SRD && b->len > b->off) n += (size_t)(b->len - b->off);
-  }
-  return n;
 }
 #endif
 
@@ -236,7 +198,10 @@ static int poll_chr_writable(int fd) {
   return fstat(fd, &st) == 0 && S_ISCHR(st.st_mode);
 }
 
-/* poll on the VFS's select */
+/* poll on the VFS's select, with ESP-IDF's POLL* values (<sys/poll.h>,
+   which Spinel's lib/newlib/poll.h reads); the link takes it instead of
+   ESP-IDF's own (esp_libc/src/poll.c), which never answers the console
+   writable */
 int poll(struct pollfd *fds, nfds_t n, int timeout_ms) {
   fd_set rd, wr, ex;
   FD_ZERO(&rd);
