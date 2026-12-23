@@ -201,17 +201,22 @@ kept in a separate work log, not in this repository.
     until a full cycle has run, freeing the program's objects.
   - `Kconfig`: `CONFIG_ESPINEL_STACK_CHECK` and
     `CONFIG_ESPINEL_TEST_MARKERS`.
-  - `port/*.h`, `port/sys/*.h`: headers found before the toolchain's. They
-    either stand in for a missing header (`sys/mman.h`, `poll.h`,
-    `ucontext.h`) or `#include_next` the real one and add what the C
-    library or lwIP leaves out.
+  - Headers: `port/*.h`, then Spinel's `lib/newlib/` (its headers for a
+    newlib or picolibc board), are searched before the toolchain's and
+    lwIP's, each `#include_next`-ing the next. `lib/newlib` declares what
+    the C library or lwIP leaves out and defines inline the calls that
+    only fail (`mmap`, `*context`, `ioctl`), and on picolibc the line
+    readers and `__freadahead`; `port/` keeps what is ESP-IDF's own
+    (`time.h`'s CPU clocks, `netdb.h`'s `LWIP_NETDB_HAS_GAI_STRERROR`).
+    Spinel's `libspinel_newlib.a` (`sp_newlib.c`) is not linked:
+    `sp_esp.c` defines those calls instead, and the link takes ESP-IDF's
+    where it has one.
   - `port/sp_esp.c`: the missing POSIX calls, each failing the way an
-    unsupported call fails on POSIX (`-1`/`errno`, `MAP_FAILED`), so the
-    runtime takes the fallback it already has. Its `poll`, built on
-    `select`, replaces ESP-IDF's (`sys/poll.h`, other `POLL*` values),
-    and answers a character device writable at once: `select` never
-    reports the console writable, and Spinel polls before each write to
-    `$stderr`.
+    unsupported call fails on POSIX (`-1`/`errno`), so the runtime takes
+    the fallback it already has. Its `poll`, built on `select`, replaces
+    ESP-IDF's (`sys/poll.h`, whose `POLL*` values it uses), and answers a
+    character device writable at once: `select` never reports the console
+    writable, and Spinel polls before each write to `$stderr`.
   - `port/sp_esp_config.h`: `-include`d into the runtime and the generated
     C. Holds `SP_NO_SIGNALS`, `SP_HAVE_GETENTROPY` (SecureRandom from
     the chip's RNG) and the shrunken static table and pool sizes
@@ -219,8 +224,10 @@ kept in a separate work log, not in this repository.
     of the program must see the same values, which is why it is a PUBLIC
     compile option.
 
-The model for all of this is Spinel's own wasm32-wasi port
-(`../spinel/lib/wasi/`, `docs/wasm.md`): read it before adding a stand-in.
+Before adding a stand-in, look in Spinel's `lib/newlib/` (`docs/newlib.md`)
+first: what is not ESP-IDF's own belongs there, as a Spinel pull request.
+Spinel's wasm32-wasi port (`../spinel/lib/wasi/`, `docs/wasm.md`) is the
+other model.
 
 ## Things to know
 
@@ -250,9 +257,10 @@ The model for all of this is Spinel's own wasm32-wasi port
   (`CONFIG_LIBC_NEWLIB` still builds: `port/` keeps both behind
   `#if`). Its `fflush(NULL)` dereferences the NULL, so the spinel
   component links with `--wrap=fflush` and `sp_esp.c` flushes stdout and
-  stderr for it (a File never closed loses its buffer at exit), and
-  `__freadahead` reads a `struct __file_bufio`. `signal` is picolibc's (it
-  shares an object with `raise`). termios (`IO#raw`, `IO#noecho`) needs
+  stderr for it (a File never closed loses its buffer at exit).
+  `getline` and `getdelim` are `lib/newlib/stdio.h`'s, not picolibc's,
+  which answers 0 at the end of the stream and can write its NUL past the
+  buffer. `signal` is picolibc's (it shares an object with `raise`). termios (`IO#raw`, `IO#noecho`) needs
   `CONFIG_VFS_SUPPORT_TERMIOS`, off by default since v6.0.
 - The C library here has no `nanosleep`; `port/sp_esp.c` builds it on an
   `esp_timer` one-shot, so `Kernel#sleep` and `Machine.sleep` block the
