@@ -17,12 +17,13 @@ module ESPPulseCounter
 end
 
 class PulseCounter
-  attr_reader :pin_a, :pin_b
+  attr_reader :pin_a, :pin_b #: Integer
 
   # PulseCounter.new(5, 6) counts up while B leads A, as PicoRuby's does;
   # swap the pins to turn the sign around. Pulses shorter than glitch_ns are ignored (0 turns
   # the filter off; about 12700 at most), and pull_up: false leaves the
   # pins' pull-ups off.
+  #: (Integer, Integer, ?glitch_ns: Integer, ?pull_up: bool) -> void
   def initialize(pin_a, pin_b, glitch_ns: 1000, pull_up: true)
     @pin_a = pin_a
     @pin_b = pin_b
@@ -37,9 +38,11 @@ class PulseCounter
   end
 
   # The count since the start or the last clear.
+  #: () -> Integer
   def count = ESPPulseCounter.espinel_pulse_counter_count(@slot)
 
   # Sets the count back to 0.
+  #: () -> nil
   def clear
     err = ESPPulseCounter.espinel_pulse_counter_clear(@slot)
     raise IOError, "#{name}: clear failed (#{ESPPulseCounter.esp_err_to_name(err)})" if err != 0

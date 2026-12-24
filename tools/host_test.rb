@@ -4,6 +4,8 @@
 # `rake test:host` calls it; arguments name the tests to run
 # (`spi` is test/host/spi_test.rb), all of them by default. The image
 # carries Spinel's host runtime (lib/libspinel_rt.a) for them.
+# SP_RBS_CHECK stops a test whose program breaks an inline RBS signature,
+# which Spinel otherwise trusts (not one broken through **options).
 require "etc"
 require "fileutils"
 require "open3"
@@ -53,7 +55,7 @@ def run_test(path)
   name = File.basename(path, ".rb")
   exe = File.join(OUT, "bin", name)
   started = clock
-  out, status = Open3.capture2e(SPINEL, "-I", "packages", path, "-o", exe, "--link", STUBS, chdir: ROOT)
+  out, status = Open3.capture2e(SPINEL, "-I", "packages", path, "-o", exe, "--cc=cc -DSP_RBS_CHECK", "--link", STUBS, chdir: ROOT)
   return [false, "FAIL #{name} (compile)\n#{out}"] unless status.success?
 
   compiled = clock

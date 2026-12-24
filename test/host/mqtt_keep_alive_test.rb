@@ -7,6 +7,7 @@ $now = 1000.0
 
 module Net
   module MQTT
+    #: () -> Float
     def self.now = $now
   end
 end

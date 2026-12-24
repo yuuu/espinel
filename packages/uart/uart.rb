@@ -28,11 +28,14 @@ class UART
   ODD = 2
   RTSCTS = 3
 
-  attr_reader :unit
+  attr_reader :unit #: Integer
 
   # UART.new(1, baudrate: 115200, txd_pin: 43, rxd_pin: 44). The unit is
   # given either way, positionally or as unit:; pins left out keep where
   # ESP-IDF routes them.
+  #: (?Integer?, ?unit: Integer?, ?baudrate: Integer, ?baud: Integer?, ?data_bits: Integer,
+  #   ?stop_bits: Integer, ?parity: Integer, ?flow_control: Integer, ?txd_pin: Integer?,
+  #   ?rxd_pin: Integer?, ?rts_pin: Integer?, ?cts_pin: Integer?) -> void
   def initialize(id = nil, unit: nil, baudrate: 9600, baud: nil, data_bits: 8,
                  stop_bits: 1, parity: NONE, flow_control: NONE,
                  txd_pin: nil, rxd_pin: nil, rts_pin: nil, cts_pin: nil)
@@ -49,6 +52,9 @@ class UART
 
   # Changes the settings given, as the constructor takes them; the others
   # stay.
+  #: (?baudrate: Integer?, ?baud: Integer?, ?data_bits: Integer?, ?stop_bits: Integer?,
+  #   ?parity: Integer?, ?flow_control: Integer?, ?txd_pin: Integer?, ?rxd_pin: Integer?,
+  #   ?rts_pin: Integer?, ?cts_pin: Integer?) -> nil
   def setmode(baudrate: nil, baud: nil, data_bits: nil, stop_bits: nil,
               parity: nil, flow_control: nil,
               txd_pin: nil, rxd_pin: nil, rts_pin: nil, cts_pin: nil)
@@ -59,6 +65,7 @@ class UART
   end
 
   # Waits until read_bytes bytes have come.
+  #: (Integer) -> String
   def read(read_bytes)
     raise ArgumentError, "negative length #{read_bytes} given" if read_bytes < 0
     fill(read_bytes - @rx.bytesize) if @rx.bytesize < read_bytes
@@ -67,6 +74,7 @@ class UART
 
   # Returns once the bytes are in the hardware FIFO (128 bytes), not
   # necessarily on the line yet; answers their count.
+  #: (top) -> Integer
   def write(string)
     data = string.to_s
     return 0 if data.bytesize == 0
@@ -76,6 +84,7 @@ class UART
   end
 
   # A line up to and including "\n", waiting until one has come.
+  #: () -> String
   def gets
     loop do
       i = @rx.index("\n")
@@ -86,12 +95,14 @@ class UART
   end
 
   # Sends string and "\n", unless string ends with one already.
+  #: (?top) -> nil
   def puts(string = "")
     s = string.to_s
     write(s.end_with?("\n") ? s : s + "\n")
     nil
   end
 
+  #: () -> Integer
   def bytes_available
     drain
     @rx.bytesize
@@ -99,19 +110,23 @@ class UART
 
   # Always 0: there is no TX buffer in software (see write), which is what
   # the guide answers for a device without one.
+  #: () -> Integer
   def bytes_to_write = 0
 
+  #: () -> bool
   def can_read_line
     drain
     !@rx.index("\n").nil?
   end
 
   # Waits until everything queued has gone out on the line.
+  #: () -> self
   def flush
     check(ESPUART.espinel_uart_flush(@unit), "flush")
     self
   end
 
+  #: () -> nil
   def clear_rx_buffer
     check(ESPUART.espinel_uart_clear_rx(@unit), "clear_rx_buffer")
     @rx = "".b
@@ -120,6 +135,7 @@ class UART
 
   # Holds TXD low for time seconds once what is queued has gone out; by
   # default for 13 bit times, the shortest break LIN accepts.
+  #: (?top) -> nil
   def send_break(time = nil)
     seconds = time.nil? ? 13.0 / @baudrate : time.to_f
     us = (seconds * 1_000_000).round

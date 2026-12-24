@@ -46,12 +46,13 @@ class Task
   # The default stack, the main program's
   STACK_SIZE = 32 * 1024
 
-  attr_reader :name
+  attr_reader :name #: String
 
   # Starts tasks/<name>.rb on a task of its own: on core 0 or 1 (either
   # when nil), at a FreeRTOS priority (the main program runs at 5), with a
   # stack of stack_size bytes. A name not built in, or one started before,
   # raises ArgumentError.
+  #: (top, ?core: Integer?, ?priority: Integer, ?stack_size: Integer) -> void
   def initialize(name, core: nil, priority: 5, stack_size: STACK_SIZE)
     @name = name.to_s
     @id = ESPTask.espinel_task_find(@name)
@@ -64,6 +65,7 @@ class Task
 
   # Waits for the task's program to end, timeout seconds at most (forever
   # when nil). Answers self, or nil when the time ran out.
+  #: (?top) -> self?
   def join(timeout = nil)
     ms = timeout.nil? ? -1 : (timeout * 1000).to_i
     rc = ESPTask.espinel_task_wait(@id, ms)
@@ -72,39 +74,47 @@ class Task
   end
 
   # The program's exit status, waiting for it to end
+  #: () -> Integer
   def value
     join
     ESPTask.espinel_task_status(@id)
   end
 
+  #: () -> bool
   def alive?
     ESPTask.espinel_task_state(@id) == RUNNING
   end
 
   # "run" or "finished"
+  #: () -> String
   def status
     ESPTask.espinel_task_state(@id) == RUNNING ? "run" : "finished"
   end
 
+  #: () -> String
   def inspect
     "#<Task #{@name} #{status}>"
   end
 
+  #: () -> String
   def to_s
     inspect
   end
 
   # The name of the program running here: "main" for the entry point
+  #: () -> String
   def self.current
     ESPTask.espinel_task_name(ESPTask.espinel_task_self)
   end
 
   # The core the program runs on now, 0 or 1 (one not pinned can move)
+  #: () -> Integer
   def self.core
     ESPTask.espinel_task_core
   end
 
   # The names of every program built in, "main" first
+  #: () -> Array[String]
   def self.list
     names = []
     ESPTask.espinel_task_count.times { |i| names << ESPTask.espinel_task_name(i) }
@@ -119,8 +129,9 @@ class Task
   class Queue
     CAPACITY = 8
 
-    attr_reader :name
+    attr_reader :name #: String
 
+    #: (top, ?Integer) -> void
     def initialize(name, capacity = CAPACITY)
       @name = name.to_s
       @id = ESPTask.espinel_queue_open(@name, capacity)
@@ -132,6 +143,7 @@ class Task
     # Puts a copy of str at the end, waiting while the queue is full:
     # timeout seconds at most (forever when nil). Answers self, or nil when
     # the time ran out.
+    #: (top, ?timeout: top) -> self?
     def push(str, timeout: nil)
       s = str.to_s
       rc = ESPTask.espinel_queue_send(@id, s, s.bytesize, s.encoding == Encoding::UTF_8 ? 1 : 0, ms(timeout))
@@ -139,12 +151,14 @@ class Task
       rc == 1 ? self : nil
     end
 
+    #: (top) -> self?
     def <<(str)
       push(str)
     end
 
     # Takes the first message, waiting for one: timeout seconds at most
     # (forever when nil). Answers the String, or nil when the time ran out.
+    #: (?timeout: top) -> String?
     def pop(timeout: nil)
       s = ESPTask.espinel_queue_receive(@id, ms(timeout))
       return nil if ESPTask.espinel_queue_got == 0
@@ -152,10 +166,12 @@ class Task
     end
 
     # How many messages are waiting
+    #: () -> Integer
     def size
       ESPTask.espinel_queue_size(@id)
     end
 
+    #: () -> bool
     def empty?
       size == 0
     end

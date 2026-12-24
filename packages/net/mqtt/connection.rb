@@ -54,6 +54,7 @@ module Net
       end
 
       # whether bytes can be read within seconds (nil: block)
+      #: (Float?) -> bool
       def readable?(seconds)
         if defined?(SSLSocket)
           return true if tls? && @tls.ready?

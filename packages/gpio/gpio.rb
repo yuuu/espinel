@@ -25,22 +25,28 @@ class GPIO
   HIGH = 1
   LOW = 0
 
-  attr_reader :pin
+  attr_reader :pin #: Integer
 
+  #: (Integer, Integer, ?Integer) -> void
   def initialize(pin, mode, pull = PULL_NONE)
     @pin = pin
     err = ESPGPIO.espinel_gpio_setup(pin, mode, pull)
     raise ArgumentError, "GPIO#{pin}: setup failed (esp_err_t #{err})" if err != 0
   end
 
+  #: (Integer) -> Integer
   def write(level)
     err = ESPGPIO.espinel_gpio_write(@pin, level)
     raise ArgumentError, "GPIO#{@pin}: write failed (esp_err_t #{err})" if err != 0
     level
   end
 
+  #: () -> Integer
   def high = write(HIGH)
+  #: () -> Integer
   def low = write(LOW)
+  #: () -> Integer
   def read = ESPGPIO.espinel_gpio_read(@pin)
+  #: () -> bool
   def high? = read == HIGH
 end

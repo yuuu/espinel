@@ -243,6 +243,20 @@ other model.
   `if __FILE__ == $0` block and leaves the `at_exit` hooks to the C
   library's exit, which a program here that ends by returning never
   calls.
+- The packages' public methods carry inline RBS signatures (`#:`, Spinel's
+  `docs/inline-rbs.md`), as documentation and for flash: one changes the
+  generated C only where inference alone boxes the value (a keyword
+  defaulting to `nil`, a splat, `**options`). An internal method gets one
+  only when it changes the generated C for the better; `spinel
+  --warn-widen` lists the candidates and `--no-inline-rbs` builds without
+  any. The examples have none: users need not write them.
+- A value of the wrong class given to a signature raises `TypeError`, with
+  two exceptions, where it is silently converted (a Symbol becomes `""`): a
+  keyword filled from a caller's `**options`, and an attribute declared
+  `String?`. So a text keyword is `top` and goes through `to_s`
+  (`Net::MQTT.text`), and an attribute for one has no type. Write `top` as
+  well for what may be an Integer or a Float: it leaves the slot to
+  inference. Narrowing a published signature breaks callers.
 - `mmap` always fails here, so the slab allocator is off (every object is a
   `malloc`), `sp_main_stack_run` runs the program on the calling task's
   stack, and `Fiber` cannot get a stack. Thread is not supported.

@@ -35,6 +35,10 @@ Layout/EmptyLineAfterGuardClause:
   Enabled: false
 Layout/LineLength:
   Enabled: false
+# "#: (Integer) -> String" is an inline RBS signature, which Spinel reads;
+# with a space after the # it would be a plain comment.
+Layout/LeadingCommentSpace:
+  AllowRBSInlineAnnotation: true
 
 # Rewrites that would change working code for little: parentheses around
 # every mixed-precedence expression, super in classes whose parents have no

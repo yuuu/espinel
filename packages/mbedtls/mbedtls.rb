@@ -75,8 +75,9 @@ module MbedTLS
       sha256: ESPMbedTLS.espinel_tls_md_sha256
     }
 
-    attr_reader :algorithm
+    attr_reader :algorithm #: Integer
 
+    #: (Symbol) -> void
     def initialize(algorithm)
       @algorithm = SUPPORTED_ALGORITHMS[algorithm] || 0
       raise ArgumentError, "invalid algorithm" if @algorithm == 0
@@ -85,19 +86,23 @@ module MbedTLS
       ESPMbedTLS.check(ESPMbedTLS.espinel_tls_digest_start(@ctx, @algorithm), "Digest")
     end
 
+    #: (String) -> self
     def update(input)
       ESPMbedTLS.check(ESPMbedTLS.espinel_tls_digest_update(@ctx, input, input.bytesize), "Digest#update")
       self
     end
 
+    #: () -> String
     def finish
       ESPMbedTLS.out(@out, ESPMbedTLS.espinel_tls_digest_finish(@ctx, @out, @out.size), "Digest#finish")
     end
 
+    #: () -> nil
     def free = nil
   end
 
   class HMAC
+    #: (String, String) -> void
     def initialize(key, digest)
       raise ArgumentError, "Unsupported digest: #{digest}" unless digest.downcase == "sha256"
       @ctx = IO::Buffer.new(ESPMbedTLS.espinel_tls_hmac_size)
@@ -105,28 +110,34 @@ module MbedTLS
       ESPMbedTLS.check(ESPMbedTLS.espinel_tls_hmac_start(@ctx, key, key.bytesize), "HMAC", ArgumentError)
     end
 
+    #: (String) -> self
     def update(input)
       ESPMbedTLS.check(ESPMbedTLS.espinel_tls_hmac_update(@ctx, input, input.bytesize), "HMAC#update")
       self
     end
 
+    #: () -> self
     def reset
       ESPMbedTLS.check(ESPMbedTLS.espinel_tls_hmac_reset(@ctx), "HMAC#reset")
       self
     end
 
+    #: () -> String
     def digest
       ESPMbedTLS.out(@out, ESPMbedTLS.espinel_tls_hmac_finish(@ctx, @out, @out.size), "HMAC#digest")
     end
 
+    #: () -> String
     def hexdigest
       digest.unpack1("H*")
     end
 
+    #: () -> nil
     def free = nil
   end
 
   class CMAC
+    #: (String, String) -> void
     def initialize(key, digest)
       raise ArgumentError, "Unsupported digest: #{digest}" unless digest.downcase == "aes"
       raise ArgumentError, "Invalid key length: `#{key.inspect}`" unless key.bytesize == 16
@@ -135,20 +146,24 @@ module MbedTLS
       ESPMbedTLS.check(ESPMbedTLS.espinel_tls_cmac_start(@ctx, key, key.bytesize), "CMAC", ArgumentError)
     end
 
+    #: (String) -> self
     def update(input)
       ESPMbedTLS.check(ESPMbedTLS.espinel_tls_cmac_update(@ctx, input, input.bytesize), "CMAC#update")
       self
     end
 
+    #: () -> self
     def reset
       ESPMbedTLS.check(ESPMbedTLS.espinel_tls_cmac_reset(@ctx), "CMAC#reset")
       self
     end
 
+    #: () -> String
     def digest
       ESPMbedTLS.out(@out, ESPMbedTLS.espinel_tls_cmac_finish(@ctx, @out, @out.size), "CMAC#digest")
     end
 
+    #: () -> nil
     def free = nil
   end
 
@@ -165,12 +180,14 @@ module MbedTLS
       "AES-256-GCM" => [GCM, 32]
     }
 
+    #: () -> Array[String]
     def self.ciphers
       SUITES.keys
     end
 
-    attr_reader :key_len, :iv_len
+    attr_reader :key_len, :iv_len #: Integer
 
+    #: (String) -> void
     def initialize(cipher_suite)
       suite = SUITES[cipher_suite]
       raise ArgumentError, "unsupported cipher suite: #{cipher_suite}" if suite.nil?
@@ -183,33 +200,39 @@ module MbedTLS
       ESPMbedTLS.espinel_tls_cipher_start(@ctx, @mode, @key_len)
     end
 
+    #: () -> self
     def encrypt
       ESPMbedTLS.check(ESPMbedTLS.espinel_tls_cipher_set_op(@ctx, 1), "Cipher#encrypt")
       self
     end
 
+    #: () -> self
     def decrypt
       ESPMbedTLS.check(ESPMbedTLS.espinel_tls_cipher_set_op(@ctx, 0), "Cipher#decrypt")
       self
     end
 
+    #: (String) -> String
     def key=(key)
       raise ArgumentError, "key length is invalid" if key.bytesize != @key_len
       ESPMbedTLS.check(ESPMbedTLS.espinel_tls_cipher_set_key(@ctx, key, key.bytesize), "Cipher#key=")
       key
     end
 
+    #: (String) -> String
     def iv=(iv)
       raise ArgumentError, "iv length is invalid" if iv.bytesize != @iv_len
       ESPMbedTLS.check(ESPMbedTLS.espinel_tls_cipher_set_iv(@ctx, iv, iv.bytesize), "Cipher#iv=")
       iv
     end
 
+    #: (String) -> self
     def update_ad(input)
       ESPMbedTLS.check(ESPMbedTLS.espinel_tls_cipher_update_ad(@ctx, input, input.bytesize), "Cipher#update_ad")
       self
     end
 
+    #: (String) -> String
     def update(input)
       need = input.bytesize + 16
       @out.resize(need) if @out.size < need
@@ -217,18 +240,22 @@ module MbedTLS
       ESPMbedTLS.out(@out, rc, "Cipher#update")
     end
 
+    #: () -> String
     def finish
       ESPMbedTLS.out(@out, ESPMbedTLS.espinel_tls_cipher_finish(@ctx, @out, @out.size), "Cipher#finish")
     end
 
+    #: () -> String
     def write_tag
       ESPMbedTLS.out(@out, ESPMbedTLS.espinel_tls_cipher_tag(@ctx, @out, @out.size), "Cipher#write_tag")
     end
 
+    #: (String) -> bool
     def check_tag(tag)
       ESPMbedTLS.check(ESPMbedTLS.espinel_tls_cipher_check_tag(@ctx, tag, tag.bytesize), "Cipher#check_tag") == 1
     end
 
+    #: () -> nil
     def free = nil
   end
 
@@ -249,6 +276,7 @@ module MbedTLS
     end
 
     class PKeyBase
+      #: (MbedTLS::Digest, String) -> String
       def sign(digest, input)
         buf = IO::Buffer.new(SIGNATURE_MAX)
         rc = ESPMbedTLS.espinel_tls_pk_sign(@pem, @pem.bytesize, digest.algorithm, input, input.bytesize,
@@ -256,6 +284,7 @@ module MbedTLS
         ESPMbedTLS.out(buf, rc, "PKey error", PKeyError)
       end
 
+      #: (MbedTLS::Digest, String, String) -> bool
       def verify(digest, signature, input)
         rc = ESPMbedTLS.espinel_tls_pk_verify(@pem, @pem.bytesize, digest.algorithm,
                                               signature, signature.bytesize, input, input.bytesize)
@@ -263,17 +292,24 @@ module MbedTLS
       end
 
       # the key's PEM as Mbed TLS writes it: the private key when it has one
+      #: () -> String
       def to_pem = @pem
+      #: () -> String
       def to_s = @pem
+      #: () -> String
       def export = @pem
+      #: () -> bool
       def public? = true
+      #: () -> bool
       def private? = @private_key
 
+      #: () -> nil
       def free = nil
 
       private
 
       # reads key (PEM or DER) of type
+      #: (String, Integer) -> void
       def load(key, type)
         buf = IO::Buffer.new(PEM_MAX)
         rc = ESPMbedTLS.espinel_tls_pk_parse(key, key.bytesize, type, buf, buf.size)
@@ -289,6 +325,7 @@ module MbedTLS
 
     class RSA < PKeyBase
       # RSA.new(pem) reads a key; RSA.new(bits, exponent = 65537) makes one
+      #: (top, ?Integer) -> void
       def initialize(key, exponent = 65537)
         if key.is_a?(Integer)
           buf = IO::Buffer.new(PEM_MAX)
@@ -300,23 +337,28 @@ module MbedTLS
         end
       end
 
+      #: (Integer, ?Integer) -> RSA
       def self.generate(bits, exponent = 65537)
         new(bits, exponent)
       end
 
+      #: () -> RSA
       def public_key = RSA.new(public_pem)
     end
 
     class EC < PKeyBase
+      #: (String) -> void
       def initialize(key)
         load(key, EC_TYPE)
       end
 
+      #: (?String) -> EC
       def self.generate(curve = "secp256r1")
         buf = IO::Buffer.new(PEM_MAX)
         new(ESPMbedTLS.out(buf, ESPMbedTLS.espinel_tls_pk_generate_ec(curve, buf, buf.size), "PKey error", PKeyError))
       end
 
+      #: () -> EC
       def public_key = EC.new(public_pem)
     end
   end
