@@ -20,11 +20,13 @@ class I2C
   TIMEOUT_MS = 1000
   SCAN_TIMEOUT_MS = 50
 
-  attr_reader :unit, :frequency
+  attr_reader :unit, :frequency #: Integer
 
   # I2C.new(scl_pin: 6, sda_pin: 5) on unit 0 at 100 kHz, or
   # I2C.new(1, frequency: 400_000, scl_pin: ..., sda_pin: ...). The pins
   # have no default: ESP-IDF routes I2C to whichever pins it is given.
+  #: (?Integer?, ?unit: Integer?, ?frequency: Integer, ?freq: Integer?, ?scl_pin: Integer?,
+  #   ?sda_pin: Integer?) -> void
   def initialize(id = nil, unit: nil, frequency: 100_000, freq: nil,
                  scl_pin: nil, sda_pin: nil)
     @unit = unit || id || 0
@@ -40,6 +42,7 @@ class I2C
   # Reads read_bytes bytes from the device at i2c_adrs_7. Bytes given after
   # them (as for write) are written first, then a repeated start begins the
   # read: i2c.read(0x45, 3, 0xf3, 0x2d).
+  #: (Integer, Integer, *untyped) -> String
   def read(i2c_adrs_7, read_bytes, *param)
     check_address(i2c_adrs_7)
     raise ArgumentError, "negative length #{read_bytes} given" if read_bytes < 0
@@ -54,6 +57,7 @@ class I2C
   # Writes the outputs, each an Integer (a byte), an Array of them or a
   # String, to the device at i2c_adrs_7; answers the bytes written.
   #   i2c.write(0x50, 0x00, 0x80, data_string)
+  #: (Integer, *untyped) -> Integer
   def write(i2c_adrs_7, *outputs)
     check_address(i2c_adrs_7)
     data = pack(outputs)
@@ -67,6 +71,7 @@ class I2C
   end
 
   # The addresses from 0x08 to 0x77 a device answers with an ACK.
+  #: () -> Array[Integer]
   def scan
     not_found = ESPI2C.espinel_i2c_not_found
     found = []

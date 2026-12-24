@@ -14,10 +14,11 @@ module ESPPWM
 end
 
 class PWM
-  attr_reader :pin
+  attr_reader :pin #: Integer
 
   # PWM.new(1) takes the pin without starting it; PWM.new(1, frequency:
   # 440) starts at 50% duty, PWM.new(1, frequency: 440, duty: 30) at 30%.
+  #: (Integer, ?frequency: top, ?freq: top, ?duty: top) -> void
   def initialize(pin, frequency: nil, freq: nil, duty: nil)
     @pin = pin
     channel = ESPPWM.espinel_pwm_open(pin)
@@ -38,6 +39,7 @@ class PWM
 
   # Starts the output at freq Hz (rounded to a whole Hz) or changes the
   # frequency, keeping the duty cycle. 0 stops it, low.
+  #: (top) -> nil
   def frequency(freq)
     raise ArgumentError, "PWM: negative frequency #{freq}" if freq < 0
     run(freq.round)
@@ -45,6 +47,7 @@ class PWM
   end
 
   # The same as frequency, by the length of one cycle in microseconds.
+  #: (top) -> nil
   def period_us(micro_sec)
     raise ArgumentError, "PWM: negative period #{micro_sec}" if micro_sec < 0
     run(micro_sec == 0 ? 0 : (1_000_000.0 / micro_sec).round)
@@ -53,6 +56,7 @@ class PWM
 
   # The duty cycle, 0 to 100 percent; kept for a later start while the
   # output is stopped.
+  #: (top) -> nil
   def duty(percent)
     @duty = clamp_percent(percent)
     run(@frequency) if @frequency > 0
@@ -61,6 +65,7 @@ class PWM
 
   # The duty cycle by how long the output is high in each cycle; longer than
   # a cycle is 100%. Needs a frequency to measure the cycle by.
+  #: (top) -> nil
   def pulse_width_us(micro_sec)
     raise ArgumentError, "PWM: GPIO#{@pin} has no frequency yet" if @frequency == 0
     duty(micro_sec * @frequency / 10_000.0)

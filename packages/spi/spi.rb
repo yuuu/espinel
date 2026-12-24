@@ -17,13 +17,15 @@ class SPI
   MSB_FIRST = 0
   LSB_FIRST = 1
 
-  attr_reader :unit
+  attr_reader :unit #: Integer
 
   # SPI.new(sck_pin: 7, copi_pin: 9, cipo_pin: 8) on SPI2 at 1 MHz, mode
   # 0, MSB first. unit: is SPI2 or SPI3, as the reference manual numbers
   # them (2 or 3; the ESP32-C3 has SPI2 only). The pins have no default; a
   # pin left out is not used (no cipo_pin for a device that is only
   # written to).
+  #: (?Integer?, ?unit: Integer?, ?frequency: Integer, ?mode: Integer, ?first_bit: Integer,
+  #   ?sck_pin: Integer?, ?copi_pin: Integer?, ?cipo_pin: Integer?, ?cs_pin: Integer?) -> void
   def initialize(id = nil, unit: nil, frequency: 1_000_000, mode: 0,
                  first_bit: MSB_FIRST, sck_pin: nil, copi_pin: nil,
                  cipo_pin: nil, cs_pin: nil)
@@ -38,6 +40,7 @@ class SPI
 
   # Changes the clock, mode, bit order or chip select given; the others
   # stay. (The bus pins are fixed by the constructor.)
+  #: (?frequency: Integer?, ?mode: Integer?, ?first_bit: Integer?, ?cs_pin: Integer?) -> nil
   def setmode(frequency: nil, mode: nil, first_bit: nil, cs_pin: nil)
     configure(frequency || @frequency, mode || @mode, first_bit || @first_bit,
               cs_pin || @cs_pin)
@@ -45,6 +48,7 @@ class SPI
   end
 
   # read_bytes bytes, clocked in while 0 goes out.
+  #: (Integer) -> String
   def read(read_bytes)
     raise ArgumentError, "negative length #{read_bytes} given" if read_bytes < 0
     xfer("\0".b * read_bytes, true)
@@ -53,6 +57,7 @@ class SPI
   # The outputs, each an Integer (a byte), an Array of them or a String,
   # go out in one transfer; what comes in is dropped.
   #   spi.write(0x02, 0xee, 0xad, 0x00, data_string)
+  #: (*untyped) -> nil
   def write(*outputs)
     xfer(pack(outputs), false)
     nil
@@ -61,6 +66,7 @@ class SPI
   # Clocks outputs (an Integer, an Array of them or a String) out, then
   # additional_read_bytes more zero bytes, and answers every byte that came
   # in meanwhile: spi.transfer(0x05, 1) is two bytes long.
+  #: (top, ?Integer) -> String
   def transfer(outputs, additional_read_bytes = 0)
     raise ArgumentError, "negative length #{additional_read_bytes} given" if additional_read_bytes < 0
     xfer(pack([outputs]) + "\0".b * additional_read_bytes, true)

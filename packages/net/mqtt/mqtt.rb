@@ -54,6 +54,10 @@ module Net
     CONNACK_REFUSED_SERVER      = 0x03
     CONNACK_REFUSED_CREDENTIALS = 0x04
     CONNACK_REFUSED_AUTHORIZED  = 0x05
+
+    # an option's text, nil when it is not given
+    #: (top) -> String?
+    def self.text(value) = value.nil? ? nil : value.to_s
   end
 end
 
@@ -66,14 +70,20 @@ require_relative "keep_alive"
 module Net
   module MQTT
     class Client
-      attr_reader :host, :port
-      attr_accessor :client_id, :keep_alive, :clean_session, :username, :password
-      attr_accessor :ssl, :ca_file, :cert_file, :key_file, :ssl_context
-      attr_accessor :will_topic, :will_payload, :will_qos, :will_retain
+      attr_reader :host #: String
+      attr_reader :port #: Integer
+      attr_accessor :keep_alive, :will_qos #: Integer
+      attr_accessor :clean_session, :ssl, :will_retain #: bool
+      # untyped: a value of another class assigned to a String? attribute
+      # would be read as ""
+      attr_accessor :client_id, :username, :password
+      attr_accessor :ca_file, :cert_file, :key_file, :ssl_context
+      attr_accessor :will_topic, :will_payload
       # seconds to wait for the broker's answer to a CONNECT, SUBSCRIBE,
       # UNSUBSCRIBE, PINGREQ or a QoS 1 PUBLISH
       attr_accessor :ack_timeout
 
+      #: (String, ?Integer, **untyped) -> top
       def self.connect(host, port = 1883, **options)
         client = new(host, port, **options)
         client.connect
@@ -85,6 +95,12 @@ module Net
         end
       end
 
+      # The texts are top and go through MQTT.text: a keyword declared String
+      # reads as "" what a caller's **options holds of another class (a Symbol).
+      #: (String, ?Integer, ?client_id: top, ?keep_alive: Integer, ?clean_session: bool,
+      #   ?username: top, ?password: top, ?ssl: bool, ?ca_file: top, ?cert_file: top,
+      #   ?key_file: top, ?ssl_context: top, ?will_topic: top, ?will_payload: top,
+      #   ?will_qos: Integer, ?will_retain: bool, ?ack_timeout: top) -> void
       def initialize(host, port = 1883, client_id: nil, keep_alive: 60, clean_session: true,
                      username: nil, password: nil,
                      ssl: false, ca_file: nil, cert_file: nil, key_file: nil, ssl_context: nil,
@@ -92,18 +108,18 @@ module Net
                      ack_timeout: 30)
         @host = host
         @port = port
-        @client_id = client_id || "espinel-#{rand(1_000_000_000)}"
+        @client_id = MQTT.text(client_id) || "espinel-#{rand(1_000_000_000)}"
         @keep_alive = keep_alive
         @clean_session = clean_session
-        @username = username
-        @password = password
+        @username = MQTT.text(username)
+        @password = MQTT.text(password)
         @ssl = ssl
-        @ca_file = ca_file
-        @cert_file = cert_file
-        @key_file = key_file
+        @ca_file = MQTT.text(ca_file)
+        @cert_file = MQTT.text(cert_file)
+        @key_file = MQTT.text(key_file)
         @ssl_context = ssl_context
-        @will_topic = will_topic
-        @will_payload = will_payload
+        @will_topic = MQTT.text(will_topic)
+        @will_payload = MQTT.text(will_payload)
         @will_qos = will_qos
         @will_retain = will_retain
         @ack_timeout = ack_timeout
@@ -114,13 +130,15 @@ module Net
       end
 
       # The keywords, as PicoRuby's README gives them, override the ones given to new.
+      #: (?client_id: top, ?keep_alive: Integer?, ?clean_session: bool?,
+      #   ?username: top, ?password: top) -> bool
       def connect(client_id: nil, keep_alive: nil, clean_session: nil, username: nil, password: nil)
         raise MQTTError, "already connected" if connected?
-        @client_id = client_id if client_id
+        @client_id = MQTT.text(client_id) if client_id
         @keep_alive = keep_alive if keep_alive
         @clean_session = clean_session unless clean_session.nil?
-        @username = username if username
-        @password = password if password
+        @username = MQTT.text(username) if username
+        @password = MQTT.text(password) if password
         @conn = Connection.new(@host, @port, tls_context)
         @timer = KeepAlive.new(@keep_alive)
         ok = false
@@ -139,11 +157,13 @@ module Net
         true
       end
 
+      #: () -> bool
       def connected?
         conn = @conn
         !conn.nil? && !conn.closed?
       end
 
+      #: (top, top, ?retain: bool, ?qos: Integer) -> bool
       def publish(topic, payload, retain: false, qos: 0)
         check_connected
         check_qos(qos)
@@ -153,6 +173,7 @@ module Net
         true
       end
 
+      #: (*untyped, ?qos: Integer) -> bool
       def subscribe(*topics, qos: 0)
         check_connected
         check_qos(qos)
@@ -163,6 +184,7 @@ module Net
         true
       end
 
+      #: (*untyped) -> bool
       def unsubscribe(*topics)
         check_connected
         id = next_packet_id
@@ -174,6 +196,7 @@ module Net
       # The next message, [topic, payload], waiting up to timeout seconds
       # (nil: as long as it takes); nil when none came. Pings go out while
       # it waits.
+      #: (?timeout: top) -> Array[String]?
       def receive(timeout: nil)
         check_connected
         deadline = timeout.nil? ? nil : MQTT.now + timeout
@@ -193,6 +216,7 @@ module Net
         end
       end
 
+      #: () -> bool
       def ping
         check_connected
         send_packet(Packet.pingreq)
@@ -200,6 +224,7 @@ module Net
         true
       end
 
+      #: () -> nil
       def disconnect
         return nil unless connected?
         begin

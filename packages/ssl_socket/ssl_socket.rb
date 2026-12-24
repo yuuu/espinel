@@ -58,8 +58,10 @@ class SSLContext
   VERIFY_NONE = 0
   VERIFY_PEER = 1
 
-  attr_reader :verify_mode, :ca_pem, :cert_pem, :key_pem
+  attr_reader :verify_mode #: Integer
+  attr_reader :ca_pem, :cert_pem, :key_pem #: String
 
+  #: () -> void
   def initialize
     @verify_mode = VERIFY_PEER
     @ca_pem = ""
@@ -67,6 +69,7 @@ class SSLContext
     @key_pem = ""
   end
 
+  #: (Integer) -> void
   def verify_mode=(mode)
     raise ArgumentError, "invalid verify mode: #{mode}" unless mode == VERIFY_NONE || mode == VERIFY_PEER
     @verify_mode = mode
@@ -74,45 +77,55 @@ class SSLContext
 
   # the CA certificates (PEM, one or more) to check the server against, in
   # place of the bundle
+  #: (String) -> String
   def set_ca_pem(pem)
     @ca_pem = pem
   end
 
   # a client certificate and its key (PEM)
+  #: (String) -> String
   def set_cert_pem(pem)
     @cert_pem = pem
   end
 
+  #: (String) -> String
   def set_key_pem(pem)
     @key_pem = pem
   end
 
+  #: (String) -> void
   def ca_file=(path)
     set_ca_pem(File.read(path))
   end
 
+  #: (String) -> void
   def cert_file=(path)
     set_cert_pem(File.read(path))
   end
 
+  #: (String) -> void
   def key_file=(path)
     set_key_pem(File.read(path))
   end
 end
 
 class SSLSocket
-  attr_reader :tcp_socket, :ssl_context, :hostname
+  attr_reader :tcp_socket #: TCPSocket
+  attr_reader :ssl_context #: SSLContext
+  attr_reader :hostname #: String?
   # close closes the TCP socket too (PicoRuby's behavior; CRuby's default is false)
-  attr_accessor :sync_close
+  attr_accessor :sync_close #: bool
   # seconds a handshake, read or write may wait (nil: no limit); IO::TimeoutError after
   attr_accessor :timeout
 
+  #: (String, Integer, ?SSLContext) -> SSLSocket
   def self.open(host, port, ssl_context = SSLContext.new)
     ssl = SSLSocket.new(TCPSocket.new(host, port), ssl_context)
     ssl.hostname = host
     ssl.connect
   end
 
+  #: (TCPSocket, ?SSLContext) -> void
   def initialize(tcp_socket, ssl_context = SSLContext.new)
     @tcp_socket = tcp_socket
     @ssl_context = ssl_context
@@ -128,10 +141,12 @@ class SSLSocket
   end
 
   # the server's name, for SNI and the certificate check
+  #: (String?) -> void
   def hostname=(name)
     @hostname = name
   end
 
+  #: () -> self
   def connect
     ctx = @ssl_context
     host = @hostname
@@ -148,31 +163,39 @@ class SSLSocket
     self
   end
 
+  #: () -> bool
   def connected? = @connected
+  #: () -> bool
   def closed? = !@connected
+  #: () -> bool
   def ready? = @rbuf.bytesize > 0 || (connected? && ESPSSL.espinel_ssl_pending(@session) > 0)
 
+  #: (top) -> Integer
   def syswrite(data)
     s = data.to_s
     ESPSSL.check(@session, ESPSSL.espinel_ssl_write(session, s, s.bytesize, timeout_ms))
   end
 
+  #: (*untyped) -> Integer
   def write(*strs)
     total = 0
     strs.each { |s| total += syswrite(s) }
     total
   end
 
+  #: (top) -> self
   def <<(data)
     syswrite(data)
     self
   end
 
+  #: (*untyped) -> nil
   def print(*args)
     args.each { |a| syswrite(a.to_s) }
     nil
   end
 
+  #: (*untyped) -> nil
   def puts(*args)
     if args.empty?
       syswrite("\n")
@@ -186,6 +209,7 @@ class SSLSocket
   end
 
   # up to maxlen bytes, what is there once something is; EOFError at the end
+  #: (Integer) -> String
   def readpartial(maxlen)
     if @rbuf.bytesize > 0
       out = @rbuf.byteslice(0, maxlen)
@@ -197,10 +221,12 @@ class SSLSocket
     chunk
   end
 
+  #: (Integer) -> String
   def sysread(maxlen) = readpartial(maxlen)
 
   # read: everything to the end; read(n): n bytes, fewer at the end, nil
   # when nothing is left
+  #: (?Integer?) -> String?
   def read(maxlen = nil)
     if maxlen.nil?
       chunks = [@rbuf]
@@ -223,6 +249,7 @@ class SSLSocket
   end
 
   # a line, its separator kept; nil at the end
+  #: (?String) -> String?
   def gets(sep = "\n")
     loop do
       i = @rbuf.index(sep)
@@ -243,6 +270,7 @@ class SSLSocket
     end
   end
 
+  #: (?String) { (String) -> void } -> self
   def each_line(sep = "\n")
     while (line = gets(sep))
       yield line
@@ -250,6 +278,7 @@ class SSLSocket
     self
   end
 
+  #: () -> bool
   def eof?
     return false if @rbuf.bytesize > 0
     chunk = fill(1024)
@@ -258,6 +287,7 @@ class SSLSocket
     false
   end
 
+  #: () -> nil
   def close
     if @connected
       ESPSSL.espinel_ssl_close(@session)
@@ -268,7 +298,9 @@ class SSLSocket
     nil
   end
 
+  #: () -> TCPSocket
   def to_io = @tcp_socket
+  #: () -> TCPSocket
   def io = @tcp_socket
   def addr = @tcp_socket.addr
   def peeraddr = @tcp_socket.peeraddr
@@ -276,16 +308,20 @@ class SSLSocket
   def remote_port = @tcp_socket.peeraddr[1]
 
   # the protocol, as Mbed TLS names it ("TLSv1.2")
+  #: () -> String?
   def ssl_version = connected? ? ESPSSL.espinel_ssl_version(@session) : nil
 
   # [cipher suite, protocol], Mbed TLS's names
+  #: () -> Array[String]?
   def cipher = connected? ? [ESPSSL.espinel_ssl_cipher(@session), ssl_version] : nil
 
+  #: () -> String
   def state = connected? ? "connected" : "closed"
 
   # Mbed TLS's verification flags for the server's certificate: 0 when it
   # was verified (MBEDTLS_X509_BADCERT_* bits otherwise; with VERIFY_NONE,
   # MBEDTLS_X509_BADCERT_SKIP_VERIFY, 128)
+  #: () -> Integer?
   def verify_result = connected? ? ESPSSL.espinel_ssl_verify_result(@session) : nil
 
   private

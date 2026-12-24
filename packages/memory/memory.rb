@@ -26,6 +26,7 @@ module Memory
   # The heap malloc draws on: region :all (internal RAM and PSRAM, when
   # there is PSRAM), :internal or :spiram. minimum_free is the least there
   # has been free since boot.
+  #: (?Symbol) -> Hash[Symbol, Integer]
   def self.heap(region = :all)
     r = REGIONS[region]
     raise ArgumentError, "unknown region: #{region.inspect} (:all, :internal or :spiram)" if r.nil?
@@ -41,6 +42,7 @@ module Memory
   # The Ruby task's stack: used where this is called, the peak since the
   # program started, and the limit at which a Ruby method raises
   # SystemStackError (free is what is left before it).
+  #: () -> Hash[Symbol, Integer]
   def self.stack
     used = ESPMemory.espinel_mem_stack_used
     limit = ESPMemory.espinel_mem_stack_limit
@@ -56,6 +58,7 @@ module Memory
   # Spinel's collector: the bytes it counts (objects, strings and their
   # storage), the count at which it collects next, and the collections so
   # far (full ones sweep the old generation too).
+  #: () -> Hash[Symbol, Integer]
   def self.gc
     {
       bytes: ESPMemory.espinel_mem_gc_bytes,
@@ -67,6 +70,7 @@ module Memory
 
   # The three, one line each, with a bar for how full the heap and the
   # stack are
+  #: () -> String
   def self.report
     h = heap
     s = stack
@@ -82,6 +86,7 @@ module Memory
   end
 
   # One line, for printing in a loop
+  #: () -> String
   def self.summary
     h = heap
     s = stack

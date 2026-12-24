@@ -24,8 +24,9 @@ end
 class Preferences
   NAME_MAX = 15
 
-  attr_reader :namespace
+  attr_reader :namespace #: String
 
+  #: (top) -> void
   def initialize(namespace)
     @namespace = Preferences.check_name(namespace.to_s, "namespace")
     err = ESPPreferences.espinel_prefs_init
@@ -33,6 +34,7 @@ class Preferences
   end
 
   # The value of key, or nil when there is none
+  #: (top) -> String?
   def [](key)
     k = Preferences.check_name(key.to_s, "key")
     value = ESPPreferences.espinel_prefs_get_str(@namespace, k)
@@ -42,6 +44,7 @@ class Preferences
     value
   end
 
+  #: (top, top) -> void
   def []=(key, value)
     k = Preferences.check_name(key.to_s, "key")
     err = ESPPreferences.espinel_prefs_set_str(@namespace, k, value.to_s)
@@ -49,6 +52,7 @@ class Preferences
   end
 
   # Removes key; nothing happens when there is none
+  #: (top) -> nil
   def delete(key)
     k = Preferences.check_name(key.to_s, "key")
     err = ESPPreferences.espinel_prefs_erase(@namespace, k)

@@ -68,6 +68,7 @@ module Network
 
     # country: a two-letter code for the channels allowed; force: accepted
     # for PicoRuby's sake, as its ESP32 port does, and ignored
+    #: (?String?, ?force: bool) -> bool
     def self.init(country = nil, force: false)
       return true if initialized?
       err = ESPNetwork.espinel_wifi_init(country)
@@ -76,11 +77,13 @@ module Network
       false
     end
 
+    #: () -> bool
     def self.initialized?
       ESPNetwork.espinel_wifi_initialized != 0
     end
 
     # Joins ssid and waits up to timeout seconds for DHCP's address
+    #: (String, String?, Integer, ?top) -> bool
     def self.connect_timeout(ssid, password, auth, timeout = 60)
       init unless initialized?
       rc = ESPNetwork.espinel_wifi_connect(ssid, password, auth, (timeout * 1000).to_i)
@@ -88,19 +91,23 @@ module Network
     end
 
     # Leaves the network (an AccessPoint stays up)
+    #: () -> bool
     def self.disconnect
       ESPNetwork.espinel_wifi_disconnect == 0
     end
 
     # connect_timeout turns the station on (beside an AccessPoint, if one is up)
+    #: () -> bool
     def self.enable_sta_mode
       true
     end
 
+    #: () -> Integer
     def self.tcpip_link_status
       ESPNetwork.espinel_wifi_link_status
     end
 
+    #: () -> String
     def self.tcpip_link_status_name
       case tcpip_link_status
       when LINK_DOWN then "LINK_DOWN"
@@ -111,14 +118,19 @@ module Network
       end
     end
 
+    #: () -> bool
     def self.link_connected?
       tcpip_link_status == LINK_UP
     end
 
+    #: () -> String?
     def self.ipv4_address = ESPNetwork.address(ESPNetwork::WIFI, 0)
+    #: () -> String?
     def self.ipv4_netmask = ESPNetwork.address(ESPNetwork::WIFI, 1)
+    #: () -> String?
     def self.ipv4_gateway = ESPNetwork.address(ESPNetwork::WIFI, 2)
 
+    #: () -> bool
     def self.dhcp_supplied?
       ESPNetwork.espinel_net_dhcp_supplied(ESPNetwork::WIFI) != 0
     end
@@ -131,6 +143,7 @@ module Network
       # password: 8 to 63 characters for WPA2, or nil for an open network.
       # channel: 1 to 13; max_connections: 1 to 10. Answers true once it is
       # up; raises ArgumentError for a setting it cannot take
+      #: (String, ?String?, ?channel: Integer, ?max_connections: Integer) -> bool
       def self.start(ssid, password = nil, channel: 1, max_connections: 4)
         WiFi.init unless WiFi.initialized?
         pw = password.nil? ? "" : password
@@ -150,20 +163,25 @@ module Network
         raise IOError, "Wi-Fi access point #{ssid}: #{ESPNetwork.espinel_net_err_name(err)}"
       end
 
+      #: () -> bool
       def self.stop
         ESPNetwork.espinel_wifi_stop_ap == 0
       end
 
+      #: () -> bool
       def self.started?
         ESPNetwork.espinel_wifi_ap_on != 0
       end
 
       # how many stations have joined it
+      #: () -> Integer
       def self.station_count
         ESPNetwork.espinel_wifi_ap_stations
       end
 
+      #: () -> String?
       def self.ipv4_address = ESPNetwork.address(ESPNetwork::WIFI_AP, 0)
+      #: () -> String?
       def self.ipv4_netmask = ESPNetwork.address(ESPNetwork::WIFI_AP, 1)
     end
   end
@@ -173,18 +191,24 @@ module Network
   # There is no such device on a chip.
   class Ethernet
     # Starts the interface and waits up to timeout seconds for an address
+    #: (?top) -> bool
     def self.connect_timeout(timeout = 60)
       ESPNetwork.connected(ESPNetwork.espinel_eth_connect((timeout * 1000).to_i), "Ethernet")
     end
 
+    #: () -> bool
     def self.link_connected?
       ESPNetwork.espinel_net_up(ESPNetwork::ETHERNET) != 0
     end
 
+    #: () -> String?
     def self.ipv4_address = ESPNetwork.address(ESPNetwork::ETHERNET, 0)
+    #: () -> String?
     def self.ipv4_netmask = ESPNetwork.address(ESPNetwork::ETHERNET, 1)
+    #: () -> String?
     def self.ipv4_gateway = ESPNetwork.address(ESPNetwork::ETHERNET, 2)
 
+    #: () -> bool
     def self.dhcp_supplied?
       ESPNetwork.espinel_net_dhcp_supplied(ESPNetwork::ETHERNET) != 0
     end

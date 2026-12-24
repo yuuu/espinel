@@ -8,12 +8,14 @@ module ESPMachine
 end
 
 module Machine
+  #: (top) -> Integer
   def self.sleep(seconds)
     raise ArgumentError, "time interval must not be negative" if seconds < 0
     ESPMachine.espinel_machine_sleep(seconds.to_f)
     seconds.round
   end
 
+  #: () -> void
   def self.reset
     ESPMachine.espinel_machine_reset
   end
